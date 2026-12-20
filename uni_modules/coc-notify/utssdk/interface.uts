@@ -1,0 +1,87 @@
+/**
+ * coc-notify 插件对外接口定义
+ * 业务侧（uvue 页面 / uts 工具）通过 import { ... } from '@/uni_modules/coc-notify' 使用
+ */
+
+/**
+ * 编排一条系统通知的参数
+ * key：业务侧唯一标识（同一 key 重复编排会覆盖旧的闹钟与内容）
+ * triggerAtMs：绝对触发时间（毫秒级时间戳），必须是未来的时间
+ * title / content：横幅通知的标题与正文
+ */
+export type NotifyOptions = {
+  key : string
+  triggerAtMs : number
+  title : string
+  content : string
+}
+
+/**
+ * 已编排（尚未触发）的通知条目，供通知页展示
+ */
+export type NotifyPendingItem = {
+  key : string
+  triggerAtMs : number
+  title : string
+  content : string
+}
+
+/** 编排一条通知，返回 exact（精确闹钟）/ inexact（无精确闹钟权限，降级为非精确） */
+export type ScheduleNotify = (options : NotifyOptions) => string
+
+/** 取消一条通知（同时清除本地待提醒记录） */
+export type CancelNotify = (key : string) => void
+
+/** 取消全部通知 */
+export type CancelAllNotify = () => void
+
+/** 按本地已保存的记录重新登记所有闹钟（应用启动 / 开机 / 更新后调用） */
+export type RearmAll = () => void
+
+/** 读取全部尚未触发的通知（已到点的记录会被自动删除） */
+export type GetPendingNotifies = () => Array<NotifyPendingItem>
+
+/** 系统通知权限是否已开启 */
+export type AreNotificationsEnabled = () => boolean
+
+/** 是否拥有精确闹钟权限（Android 12 及以上需要用户手动授权） */
+export type CanScheduleExactAlarms = () => boolean
+
+/** 申请通知权限（Android 13 及以上会弹系统授权框） */
+export type RequestNotifyPermission = (callback : (granted : boolean) => void) => void
+
+/** 跳转到本应用的通知设置页 */
+export type OpenNotificationSettings = () => void
+
+/** 跳转到「闹钟和提醒」精确闹钟授权页（Android 12 及以上） */
+export type OpenExactAlarmSettings = () => void
+
+/**
+ * 本应用是否已被加入电池优化白名单
+ * 国产 ROM 从多任务上滑清理应用时，未加入白名单的应用会被连带清掉已登记的闹钟
+ */
+export type IsIgnoringBatteryOptimizations = () => boolean
+
+/** 弹出系统「忽略电池优化」授权框（用户同意后应用才能在上滑清理后继续保活闹钟） */
+export type RequestIgnoreBatteryOptimizations = () => void
+
+/**
+ * 打开厂商的「自启动 / 后台自启动」管理页
+ * 系统没有查询自启动状态的 API，只能引导用户去手动开启
+ * 返回 true 表示已打开厂商自启动页；false 表示没有识别到该厂商的自启动页（此时会兜底打开应用信息页）
+ */
+export type OpenAutoStartSettings = () => boolean
+
+/**
+ * 闹钟登记方式
+ * exact      ：setExactAndAllowWhileIdle，普通精确闹钟，不占用状态栏闹钟图标
+ * alarmClock ：setAlarmClock，系统级闹钟，Doze 与多数 ROM 的清理策略下存活率更高，
+ *              代价是状态栏 / 锁屏会显示闹钟图标（属于系统全局唯一的「下一个闹钟」提示）
+ */
+export type AlarmMode = 'exact' | 'alarmClock'
+
+/** 设置闹钟登记方式；已登记的闹钟不会自动重建，需要调用方随后重排 */
+export type SetAlarmMode = (mode : AlarmMode) => void
+
+/** 读取当前闹钟登记方式 */
+export type GetAlarmMode = () => AlarmMode

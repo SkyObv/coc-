@@ -1,0 +1,822 @@
+<template>
+	<!-- 首页内容区 -->
+	<scroll-view class="view" direction="vertical" @scroll="onScroll">
+		<!-- 底部占位，避免内容被悬浮的胶囊导航栏遮挡 -->
+		<view class="tab-high"></view>
+		
+		<!-- 悬浮同步按钮：固定在底部导航栏正上方靠右，显隐动画与导航栏一致 -->
+		<view class="sync-btn" :class="{ hidden: !visible }" @click="onSync">
+			<image class="sync-icon" src="/static/lconic/sync-indigo.jpg"></image>
+			<text class="sync-text">同步数据</text>
+		</view>
+		
+		<!-- 玩家数据卡片列表：有几个数据文件就渲染几张 -->
+		<page-container v-for="(item, index) in homeList" :key="index">
+			<view class="card-row">
+				<view class="card-id-row">
+					<text class="card-id">{{ item.id }}</text>
+					<!-- 大本营等级：升级中时取的是当前等级（json 的 lvl 本身即当前等级），不显示升级后的等级 -->
+					<view class="card-th" v-if="item.townHallLevel > 0">
+						<text class="card-th-text">{{ item.townHallLevel }}本</text>
+					</view>
+				</view>
+				<view class="card-actions">
+					<!-- 折叠按钮：折叠后只保留三个栏目的空闲状态，隐藏升级明细 -->
+					<view class="card-toggle" @click="onToggle(item)">
+						<text class="card-toggle-text">{{ isCollapsed(item) ? '展开' : '收起' }}</text>
+					</view>
+					<!-- 删除按钮：确认后删除该卡片对应的 json 文件并刷新列表 -->
+					<view class="card-delete" @click="onDelete(item)">
+						<text class="card-delete-text">删除</text>
+					</view>
+				</view>
+			</view>
+			<text class="card-time">更新于 {{ item.updatetime }}</text>
+			<!-- 折叠态：只显示建筑工人 / 实验室 / 宠物屋 / 帮手的空闲状态，便于多村庄快速扫一眼 -->
+			<view class="card-summary" v-if="isCollapsed(item)">
+				<view class="summary-chip">
+					<text class="summary-label">建筑工人</text>
+					<text class="summary-num" :class="{ idle: item.builder.idle > 0 }">空闲 {{ item.builder.idle }}/{{ item.builder.total }}</text>
+				</view>
+				<view class="summary-chip">
+					<text class="summary-label">实验室</text>
+					<text class="summary-num" :class="{ idle: item.lab.idle > 0 }">空闲 {{ item.lab.idle }}/{{ item.lab.total }}</text>
+				</view>
+				<view class="summary-chip">
+					<text class="summary-label">宠物屋</text>
+					<text class="summary-num" :class="{ idle: item.pet.idle > 0 }">空闲 {{ item.pet.idle }}/{{ item.pet.total }}</text>
+				</view>
+				<view class="summary-chip summary-chip-last">
+					<text class="summary-label">帮手</text>
+					<text class="summary-num" :class="{ idle: item.helperReady > 0 }">可用 {{ item.helperReady }}/{{ item.helpers.length }}</text>
+				</view>
+			</view>
+			<!-- 展开态：完整升级明细 -->
+			<view class="card-detail" v-else>
+				<!-- 主世界建筑工人：工作中数量 / 总数量 -->
+				<view class="card-builders">
+					<image class="card-builders-icon" src="/static/lconic/建筑工人图标.jpg"></image>
+					<text class="card-builders-num">{{ item.builder.busy }}/{{ item.builder.total }}</text>
+					<text class="card-builders-label" :class="{ idle: item.builder.idle > 0 }">建筑工人 · 空闲 {{ item.builder.idle }}</text>
+				</view>
+				<!-- 正在升级：图标 + 标题，位于建筑工人信息下方；无论有无升级都固定展示 -->
+				<view class="card-header">
+					<view class="card-header-left">
+						<image class="upgrade-icon" src="/static/lconic/升级图标.png"></image>
+						<text class="card-title">正在升级</text>
+					</view>
+				</view>
+				<!-- 正在使用工人升级的项目：一条一行，id 暂用 json 中的建筑/英雄 data id -->
+				<view class="upgrade-list">
+					<view class="upgrade-item" :class="{ done: up.finished }" v-for="(up, upIndex) in item.builder.list" :key="upIndex">
+						<view class="upgrade-left">
+							<text class="upgrade-id">{{ up.id }}</text>
+							<text class="upgrade-level">{{ up.levelText }}</text>
+							<!-- 帮手徽标：加速 N 次 · 省 X；推算不出时退化为一直指派 / 指派一次 -->
+							<view class="assist-tag" v-if="up.assisted">
+								<text class="assist-tag-text">{{ up.assistTag }}</text>
+							</view>
+						</view>
+						<view class="upgrade-right">
+							<text class="upgrade-time">{{ up.upgradeTime }}</text>
+							<text class="upgrade-finish" :class="{ 'finish-soon': up.finishSoon }" v-if="!up.finished">{{ up.finishTime }} 完成</text>
+						</view>
+					</view>
+					<text class="upgrade-empty" v-if="item.builder.list.length == 0">暂无升级</text>
+				</view>
+				<!-- 实验室升级：部队 / 攻城机器 / 法术，不占用建筑工人，单独一块展示 -->
+				<view class="card-header">
+					<view class="card-header-left">
+						<image class="upgrade-icon" src="/static/lconic/实验室图标.jpg"></image>
+						<text class="card-title">实验室升级</text>
+					</view>
+					<!-- 空闲时文字变绿，提示有可用研究位 -->
+					<text class="upgrade-status" :class="{ idle: item.lab.idle > 0 }">空闲 {{ item.lab.idle }}/{{ item.lab.total }}</text>
+				</view>
+				<view class="upgrade-list">
+					<view class="upgrade-item" :class="{ done: up.finished }" v-for="(up, upIndex) in item.lab.list" :key="upIndex">
+						<view class="upgrade-left">
+							<text class="upgrade-id">{{ up.id }}</text>
+							<text class="upgrade-level">{{ up.levelText }}</text>
+							<!-- 实验室助手的加速徽标 -->
+							<view class="assist-tag" v-if="up.assisted">
+								<text class="assist-tag-text">{{ up.assistTag }}</text>
+							</view>
+							<!-- 魔法物品加速徽标：研究药水 / 研究浓汤等，规则来自 static/magic-boosts.json -->
+							<view class="boost-tag" v-if="up.boosted">
+								<text class="boost-tag-text">{{ up.boostTag }}</text>
+							</view>
+						</view>
+						<view class="upgrade-right">
+							<text class="upgrade-time">{{ up.upgradeTime }}</text>
+							<text class="upgrade-finish" :class="{ 'finish-soon': up.finishSoon }" v-if="!up.finished">{{ up.finishTime }} 完成</text>
+						</view>
+					</view>
+					<text class="upgrade-empty" v-if="item.lab.list.length == 0">暂无升级</text>
+				</view>
+				<!-- 宠物屋升级：宠物在宠物屋独立升级，不占建筑工人也不占实验室 -->
+				<view class="card-header">
+					<view class="card-header-left">
+						<image class="upgrade-icon" src="/static/lconic/宠物屋图标.jpg"></image>
+						<text class="card-title">宠物屋升级</text>
+					</view>
+					<!-- 空闲时文字变绿，提示有可用升级位 -->
+					<text class="upgrade-status" :class="{ idle: item.pet.idle > 0 }">空闲 {{ item.pet.idle }}/{{ item.pet.total }}</text>
+				</view>
+				<view class="upgrade-list">
+					<view class="upgrade-item" :class="{ done: up.finished }" v-for="(up, upIndex) in item.pet.list" :key="upIndex">
+						<view class="upgrade-left">
+							<text class="upgrade-id">{{ up.id }}</text>
+							<text class="upgrade-level">{{ up.levelText }}</text>
+							<!-- 魔法物品加速徽标：研究浓汤会同时加速宠物小屋 -->
+							<view class="boost-tag" v-if="up.boosted">
+								<text class="boost-tag-text">{{ up.boostTag }}</text>
+							</view>
+						</view>
+						<view class="upgrade-right">
+							<text class="upgrade-time">{{ up.upgradeTime }}</text>
+							<text class="upgrade-finish" :class="{ 'finish-soon': up.finishSoon }" v-if="!up.finished">{{ up.finishTime }} 完成</text>
+						</view>
+					</view>
+					<text class="upgrade-empty" v-if="item.pet.list.length == 0">暂无升级</text>
+				</view>
+				<!-- 帮手小屋：建筑工人学徒 / 实验室助手，等级即加速倍率，helper_cooldown 是每段协助后的冷却时长 -->
+				<view class="card-header">
+					<view class="card-header-left">
+						<image class="upgrade-icon" src="/static/lconic/帮手小屋图标.jpg"></image>
+						<text class="card-title">帮手小屋</text>
+					</view>
+					<!-- 有帮手可立即指派时文字变绿 -->
+					<text class="upgrade-status" :class="{ idle: item.helperReady > 0 }">可用 {{ item.helperReady }}/{{ item.helpers.length }}</text>
+				</view>
+				<view class="upgrade-list">
+					<view class="helper-item" v-for="(h, hIndex) in item.helpers" :key="hIndex">
+						<view class="helper-left">
+							<text class="helper-name">{{ h.name }}</text>
+							<text class="helper-level">{{ h.level }}级 · {{ h.speedText }} · {{ h.modeText }}</text>
+							<!-- 加速中才显示：本段 1 小时结束后的冷却时长 -->
+							<text class="helper-sub" v-if="h.cooldownLabel != ''">{{ h.cooldownLabel }}</text>
+						</view>
+						<view class="helper-right">
+							<text class="helper-status" :class="{ 'helper-active': h.status == '加速中', 'helper-ready': h.status == '可用' }">{{ h.status }}</text>
+							<text class="helper-time">{{ h.timeText }}</text>
+						</view>
+					</view>
+					<text class="upgrade-empty" v-if="item.helpers.length == 0">暂无帮手</text>
+				</view>
+			</view>
+		</page-container>
+
+		<!-- 空状态：数据目录下还没有任何村庄数据时提示导入方式 -->
+		<page-container v-if="homeList.length == 0">
+			<view class="home-empty">
+				<text class="home-empty-title">暂无村庄数据</text>
+				<text class="home-empty-tip">请复制村庄 JSON 后点击右下角「同步数据」导入</text>
+			</view>
+		</page-container>
+		
+		<!-- 底部占位，避免内容被悬浮的胶囊导航栏遮挡 -->
+		<view class="tab-safe"></view>
+	</scroll-view>
+</template>
+
+<script setup lang="uts">
+	import { homeList, loadHomeDate } from '@/components/home-view/homedate.uts'
+	import { HomeDate } from '@/components/home-view/model/home-date.uts'
+	import { DATA_DIR, getDataFilePath } from '@/utils/userdata.uts'
+	
+	defineProps({
+		// 由父组件控制：滚动时隐藏、静止后显示，与底部导航栏同步
+		visible: {
+			type: Boolean,
+			default: true
+		}
+	})
+
+	const emit = defineEmits(['scroll'])
+	// 滚动时通知父组件，用于控制底部导航栏显隐
+	const onScroll = () => {
+		emit('scroll')
+	}
+
+	// 折叠状态：按卡片唯一键记录，折叠后只显示三个栏目的空闲状态
+	// 不放 HomeDate 字段里：HomeDate 每分钟被 rebuildList 重建一次，状态会被重置
+	const collapsedKeys = ref<string[]>([])
+
+	// 卡片唯一键：优先用磁盘文件名（同一个 tag 被导入多次时文件名仍不同），没有文件名时退回 tag
+	const cardKey = (item : HomeDate) : string => {
+		return item.fileName.length > 0 ? item.fileName : item.id
+	}
+
+	const isCollapsed = (item : HomeDate) : boolean => {
+		return collapsedKeys.value.indexOf(cardKey(item)) >= 0
+	}
+
+	// 切换折叠：只增删键，不做整体替换，保证视图精确刷新
+	const onToggle = (item : HomeDate) => {
+		const key = cardKey(item)
+		const idx = collapsedKeys.value.indexOf(key)
+		if (idx >= 0) {
+			collapsedKeys.value.splice(idx, 1)
+		} else {
+			collapsedKeys.value.push(key)
+		}
+	}
+	
+	// 同步数据：读取剪切板 → 校验 JSON → 保存为文件
+	// 安全解析 JSON：成功返回解析结果，失败返回 null（用于判断剪切板内容是否为合法 JSON）
+	const parseJsonSafe = (str : string) : any | null => {
+		if (str == null || str.length == 0) {
+			return null
+		}
+		try {
+			return JSON.parse(str)
+		} catch (e) {
+			return null
+		}
+	}
+
+	const onSync = () => {
+		uni.getClipboardData({
+			success: (res) => {
+				const text = res.data as string
+				const obj = parseJsonSafe(text)
+				if (obj == null) {
+					uni.showToast({ title: '剪切板内容不是有效 JSON', icon: 'none' })
+					return
+				}
+				// 取出 tag 作为文件唯一 id（如 #QYPLRQL89）
+				const tag = (obj as any).tag as string
+				if (tag == null || tag.length == 0) {
+					uni.showToast({ title: '数据缺少 tag 标签', icon: 'none' })
+					return
+				}
+				// 文件名用 tag 命名；去掉开头的 #，避免 # 在 unifile 路径中被当作 fragment
+				let fileName = tag
+				if (fileName.charAt(0) == '#') {
+					fileName = fileName.substring(1)
+				}
+				saveJsonFile(text, `${fileName}.json`)
+			},
+			fail: () => {
+				uni.showToast({ title: '读取剪切板失败', icon: 'none' })
+			}
+		})
+	}
+
+	// 删除卡片对应的 json 文件：优先用扫描目录时记录的真实文件名，
+	// 文件名不一定等于 tag（如手动拷入的 text2.json），所以不能再用 tag 反推
+	const deleteJsonFile = (item : HomeDate) => {
+		let fileName = item.fileName
+		if (fileName == null || fileName.length == 0) {
+			// 兜底：没有记录文件名时才退回用 tag（去开头 # + .json）
+			fileName = `${item.id}.json`
+			if (fileName.charAt(0) == '#') {
+				fileName = fileName.substring(1)
+			}
+		}
+		const fs = uni.getFileSystemManager()
+		try {
+			fs.unlink({
+				filePath: getDataFilePath(fileName),
+				success: () => {
+					uni.showToast({ title: '已删除', icon: 'success' })
+					// 删除成功后重新扫描目录，卡片立即从列表消失
+					loadHomeDate()
+				},
+				fail: (err : any) => {
+					console.log('unlink fail=', JSON.stringify(err))
+					uni.showToast({ title: '删除失败:' + err.errMsg, icon: 'none' })
+				}
+			} as any)
+		} catch (e) {
+			console.log('unlink 异常=', JSON.stringify(e))
+			uni.showToast({ title: '删除失败', icon: 'none' })
+		}
+	}
+
+	// 点击删除：弹出确认框，确认（是）才删除文件，取消（否）什么都不做
+	const onDelete = (item : HomeDate) => {
+		uni.showModal({
+			title: '删除数据',
+			content: `确定删除 ${item.id} 的数据文件吗？删除后不可恢复。`,
+			confirmText: '是',
+			cancelText: '否',
+			success: (res) => {
+				if (!res.confirm) {
+					return
+				}
+				deleteJsonFile(item)
+			}
+		})
+	}
+
+	// 将校验通过的 JSON 文本保存为文件：以 tag 命名，文件存在则更新、不存在则创建
+	const saveJsonFile = (jsonText : string, fileName : string) => {
+		const fs = uni.getFileSystemManager()
+		const filePath = getDataFilePath(fileName)
+		// 实际写入：writeFile 覆盖写——文件不存在则创建、存在则更新
+		const doWrite = (isUpdate : boolean) => {
+			fs.writeFile({
+				filePath: filePath,
+				data: jsonText,
+				encoding: 'utf-8',
+				success: () => {
+					uni.showToast({ title: isUpdate ? '已更新' : '已创建', icon: 'success' })
+					// 写入成功后重新加载数据目录下的所有 json，首页自动刷新
+					loadHomeDate()
+				},
+				fail: (err : any) => {
+					console.log('writeFile fail=', JSON.stringify(err))
+					uni.showToast({ title: '保存失败:' + err.errMsg, icon: 'none' })
+				}
+			} as any)
+		}
+		// 检查文件是否存在：存在=更新，不存在=创建
+		const checkAndWrite = () => {
+			fs.access({
+				path: filePath,
+				success: () => {
+					doWrite(true)
+				},
+				fail: () => {
+					doWrite(false)
+				}
+			} as any)
+		}
+		// 先确保数据目录存在
+		fs.mkdir({
+			dirPath: DATA_DIR,
+			recursive: true,
+			success: () => {
+				checkAndWrite()
+			},
+			fail: (err : any) => {
+				// 1301005 = 目录已存在，忽略错误继续；其他错误才提示
+				if (err.errCode == 1301005) {
+					checkAndWrite()
+				} else {
+					console.log('mkdir fail=', JSON.stringify(err))
+					uni.showToast({ title: '目录失败:' + err.errMsg, icon: 'none' })
+				}
+			}
+		} as any)
+	}
+</script>
+
+<style>
+	.view {
+		/* 占满导航栏与底部栏之间的剩余高度，内容超出可滚动 */
+		flex: 1;
+	}
+	
+	.tab-high {
+		/* 胶囊导航栏高度 56 + 底部偏移 12 + 留白 12 */
+		height: 10px;
+	}
+
+	.tab-safe {
+		/* 胶囊导航栏高度 56 + 底部偏移 12 + 留白 12 */
+		height: 80px;
+	}
+
+	.sync-btn {
+		/* 悬浮在底部导航栏正上方靠右：bottom = 导航栏底部偏移12 + 高度56 + 间距12 */
+		position: fixed;
+		right: 16px;
+		bottom: 80px;
+		/* 宽度由内容撑开，不再左右撑满 */
+		padding-left: 14px;
+		padding-right: 14px;
+		height: 44px;
+		z-index: 998;
+		flex-direction: row;
+		align-items: center;
+		justify-content: center;
+		/* 深靛紫玻璃胶囊：偏蓝的深紫渐变（沉稳不艳）+ 白色高光边（玻璃质感）+ 紫阴影 */
+		background-image: linear-gradient(to bottom right, #4F46E5, #7C3AED);
+		border-radius: 22px;
+		border-width: 1px;
+		border-style: solid;
+		border-color: rgba(255, 255, 255, 0.4);
+		box-shadow: 0 4px 14px rgba(79, 70, 229, 0.4);
+		/* 显隐动画：与底部导航栏完全一致（淡出 + 下滑/上弹） */
+		opacity: 1;
+		transform: translateY(0px);
+		transition-property: opacity, transform;
+		transition-duration: 0.3s;
+		transition-timing-function: ease-out;
+	}
+
+	.sync-btn.hidden {
+		opacity: 0;
+		transform: translateY(80px);
+	}
+
+	.sync-icon {
+		width: 18px;
+		height: 18px;
+		margin-right: 6px;
+	}
+
+	.sync-text {
+		font-size: 14px;
+		color: #FFFFFF;
+		font-weight: 500;
+	}
+
+	.card-header {
+		flex-direction: row;
+		align-items: center;
+		/* 左侧图标+标题，右侧固定显示空闲研究位（实验室 / 宠物屋） */
+		justify-content: space-between;
+		/* 与上方建筑工人信息用一条细分割线隔开 */
+		margin-top: 10px;
+		padding-top: 8px;
+		border-top-width: 1px;
+		border-top-style: solid;
+		border-top-color: #E5E8EF;
+	}
+
+	.card-header-left {
+		/* 图标与标题成组靠左，避免被 space-between 拉开 */
+		flex-direction: row;
+		align-items: center;
+	}
+
+	.upgrade-status {
+		/* 右侧状态文本：空闲 1/1 */
+		font-size: 12px;
+		color: #8A8F99;
+	}
+
+	.upgrade-empty {
+		/* 没有升级项目时的占位提示 */
+		font-size: 12px;
+		color: #8A8F99;
+		margin-top: 8px;
+	}
+
+	.home-empty {
+		/* 空状态：标题与提示上下居中排列，与通知页空状态保持一致 */
+		flex-direction: column;
+		align-items: center;
+		padding-top: 24px;
+		padding-bottom: 24px;
+	}
+
+	.home-empty-title {
+		font-size: 15px;
+		font-weight: 500;
+		color: #1F2329;
+	}
+
+	.home-empty-tip {
+		font-size: 12px;
+		color: #8A8F99;
+		margin-top: 8px;
+		text-align: center;
+	}
+
+	.upgrade-icon {
+		width: 24px;
+		height: 24px;
+		margin-right: 8px;
+		/* 实验室 / 宠物屋图标为 jpg，圆角让它与其它图标观感统一 */
+		border-radius: 6px;
+	}
+
+	.card-title {
+		font-size: 16px;
+		font-weight: 500;
+		color: #1F2329;
+	}
+
+	.card-row {
+		flex-direction: row;
+		align-items: center;
+		/* 左右分布：左边玩家标签，右边删除按钮 */
+		justify-content: space-between;
+	}
+
+	.card-id {
+		font-size: 16px;
+		font-weight: 600;
+		color: #1F2329;
+	}
+
+	.card-id-row {
+		/* 玩家标签与大本营等级并排，两者垂直居中 */
+		flex-direction: row;
+		align-items: center;
+		flex-shrink: 1;
+	}
+
+	.card-th {
+		/* 本数小徽标：淡靛紫底 + 靛紫字，与倒计时的强调色系保持一致 */
+		margin-left: 8px;
+		padding-left: 8px;
+		padding-right: 8px;
+		padding-top: 2px;
+		padding-bottom: 2px;
+		border-radius: 8px;
+		background-color: rgba(79, 70, 229, 0.1);
+	}
+
+	.card-th-text {
+		font-size: 12px;
+		font-weight: 600;
+		color: #4F46E5;
+	}
+
+	.card-actions {
+		/* 右侧操作区：折叠按钮与删除按钮并排，整体靠右不随标签撑开 */
+		flex-direction: row;
+		align-items: center;
+		flex-shrink: 0;
+		margin-left: 10px;
+	}
+
+	.card-toggle {
+		/* 折叠按钮：与删除按钮同样的胶囊形态，但用中性灰蓝底，避免和红色删除抢注意力 */
+		padding-left: 10px;
+		padding-right: 10px;
+		padding-top: 4px;
+		padding-bottom: 4px;
+		border-radius: 12px;
+		background-color: rgba(79, 70, 229, 0.1);
+	}
+
+	.card-toggle-text {
+		font-size: 12px;
+		color: #4F46E5;
+	}
+
+	.card-summary {
+		/* 折叠态：三个栏目的空闲状态并排，一行看完一个村庄 */
+		flex-direction: row;
+		align-items: stretch;
+		margin-top: 10px;
+	}
+
+	.summary-chip {
+		/* 每个栏目一个小块：标签在上、数值在下，窄屏也不会因为横排文字而挤爆 */
+		flex: 1;
+		flex-direction: column;
+		align-items: center;
+		padding-top: 8px;
+		padding-bottom: 8px;
+		margin-right: 8px;
+		border-radius: 10px;
+		background-color: rgba(79, 70, 229, 0.05);
+	}
+
+	.summary-chip-last {
+		/* 最后一个块不留右边距，保证三个块整体与卡片内容区左右对齐 */
+		margin-right: 0px;
+	}
+
+	.summary-label {
+		font-size: 11px;
+		color: #8A8F99;
+	}
+
+	.summary-num {
+		font-size: 13px;
+		font-weight: 600;
+		color: #1F2329;
+		margin-top: 3px;
+	}
+
+	.card-detail {
+		/* 展开态容器：默认纵向排列，这里只做语义分组 */
+		flex-direction: column;
+	}
+
+	.card-delete {
+		/* 删除按钮：淡红底 + 红字的小胶囊，点击区域比文字略大一些 */
+		padding-left: 10px;
+		padding-right: 10px;
+		padding-top: 4px;
+		padding-bottom: 4px;
+		border-radius: 12px;
+		background-color: rgba(221, 82, 77, 0.12);
+	}
+
+	.card-delete-text {
+		font-size: 12px;
+		color: #DD524D;
+	}
+
+	.card-time {
+		font-size: 12px;
+		color: #8A8F99;
+		margin-top: 6px;
+	}
+
+	.card-builders {
+		flex-direction: row;
+		align-items: center;
+		margin-top: 10px;
+	}
+
+	.card-builders-icon {
+		width: 22px;
+		height: 22px;
+		border-radius: 11px;
+		margin-right: 8px;
+	}
+
+	.card-builders-num {
+		font-size: 18px;
+		font-weight: 700;
+		color: #4F46E5;
+		margin-right: 8px;
+	}
+
+	.card-builders-label {
+		font-size: 12px;
+		color: #8A8F99;
+	}
+
+	.upgrade-list {
+		/* 升级项目列表：分割线已移到上方的 card-header，这里只留少量间距 */
+		margin-top: 4px;
+	}
+
+	.upgrade-item {
+		/* 每条升级项目：左侧 id + 等级上下排列，右侧倒计时 + 完成时间靠右
+		   用极淡的靛紫底铺成一行，替代分割线，条目之间层次更清楚 */
+		flex-direction: row;
+		align-items: center;
+		justify-content: space-between;
+		margin-top: 8px;
+		padding-top: 10px;
+		padding-bottom: 10px;
+		padding-left: 12px;
+		padding-right: 12px;
+		border-radius: 10px;
+		background-color: rgba(79, 70, 229, 0.05);
+	}
+
+	.done {
+		/* 已完成的项目：整条弱化显示，提示工人已释放，但保留在列表中 */
+		opacity: 0.45;
+	}
+
+	.upgrade-left {
+		/* 左列：id 在上、等级变化在下 */
+		flex-direction: column;
+		flex-shrink: 1;
+	}
+
+	.upgrade-right {
+		/* 右列：倒计时在上、完成时间在下，整体靠右对齐 */
+		flex-direction: column;
+		align-items: flex-end;
+		flex-shrink: 0;
+		margin-left: 10px;
+	}
+
+	.upgrade-id {
+		font-size: 13px;
+		font-weight: 500;
+		color: #1F2329;
+	}
+
+	.upgrade-level {
+		/* 等级变化降为灰色：把唯一的强调色让给右侧倒计时，避免两处靛紫互相抢眼 */
+		font-size: 11px;
+		color: #8A8F99;
+		margin-top: 3px;
+	}
+
+	.upgrade-time {
+		/* 倒计时是每一条里最该被先看到的信息：字号、字重、颜色同时加强 */
+		font-size: 15px;
+		font-weight: 600;
+		color: #4F46E5;
+	}
+
+	.upgrade-finish {
+		font-size: 11px;
+		color: #9AA0AA;
+		margin-top: 3px;
+	}
+
+	.assist-tag {
+		/* 帮手徽标：紧跟在等级文字下方的小胶囊，用琥珀色区分「有帮手在帮忙」
+		   内容同时给出加速次数与节省时间，所以取消了下方的独立加速时间行 */
+		margin-top: 4px;
+		padding-left: 6px;
+		padding-right: 6px;
+		padding-top: 1px;
+		padding-bottom: 1px;
+		border-radius: 6px;
+		background-color: rgba(217, 119, 6, 0.12);
+		align-self: flex-start;
+	}
+
+	.assist-tag-text {
+		font-size: 10px;
+		color: #B45309;
+	}
+
+	.boost-tag {
+		/* 魔法物品徽标：与帮手徽标同款胶囊，用蓝紫色区分「药水 / 零食正在加速」 */
+		margin-top: 4px;
+		padding-left: 6px;
+		padding-right: 6px;
+		padding-top: 1px;
+		padding-bottom: 1px;
+		border-radius: 6px;
+		background-color: rgba(79, 70, 229, 0.12);
+		align-self: flex-start;
+	}
+
+	.boost-tag-text {
+		font-size: 10px;
+		color: #4338CA;
+	}
+
+	.helper-item {
+		/* 帮手行：左列名称 / 等级倍率 / 指派方式，右列状态 + 剩余时间 */
+		flex-direction: row;
+		align-items: center;
+		justify-content: space-between;
+		margin-top: 8px;
+		padding-top: 10px;
+		padding-bottom: 10px;
+		padding-left: 12px;
+		padding-right: 12px;
+		border-radius: 10px;
+		background-color: rgba(79, 70, 229, 0.05);
+	}
+
+	.helper-left {
+		/* 左列：名称在上、等级与指派方式在下 */
+		flex-direction: column;
+		flex-shrink: 1;
+	}
+
+	.helper-right {
+		/* 右列：状态在上、剩余时间在下，整体靠右对齐 */
+		flex-direction: column;
+		align-items: flex-end;
+		flex-shrink: 0;
+		margin-left: 10px;
+	}
+
+	.helper-name {
+		font-size: 13px;
+		font-weight: 500;
+		color: #1F2329;
+	}
+
+	.helper-level {
+		font-size: 11px;
+		color: #8A8F99;
+		margin-top: 3px;
+	}
+
+	.helper-sub {
+		/* 加速中的第三行：提示本段结束后的冷却时长 */
+		font-size: 11px;
+		color: #B45309;
+		margin-top: 3px;
+	}
+
+	.helper-status {
+		font-size: 13px;
+		font-weight: 600;
+		color: #8A8F99;
+	}
+
+	.helper-active {
+		/* 加速中：琥珀色，与升级条目上的帮手徽标呼应 */
+		color: #B45309;
+	}
+
+	.helper-ready {
+		/* 可用：绿色，提示可以立刻指派 */
+		color: #16A34A;
+	}
+
+	.helper-time {
+		font-size: 11px;
+		color: #9AA0AA;
+		margin-top: 3px;
+	}
+
+	.finish-soon {
+		/* 今天 / 明天完成：改用橙色加粗，把马上就好的项目从一堆灰字里挑出来 */
+		font-weight: 600;
+		color: #EA580C;
+	}
+
+	.idle {
+		/* 空闲状态文字变绿：建筑工人 / 实验室 / 宠物屋都靠它做提醒
+		   放在样式表末尾，保证能覆盖前面各基础类的灰色文字 */
+		color: #16A34A;
+	}
+</style>

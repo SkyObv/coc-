@@ -1,0 +1,36 @@
+// 宠物类
+// 只负责宠物屋：只读 pets 一张表，升级位固定 1 个，不占建筑工人也不占实验室
+
+import { UpgradeItem, countUnfinished } from './upgrade-item.uts'
+import { PET_SLOT_TOTAL } from './constants.uts'
+
+export class PetInfo {
+	busy : number        // 已占用的升级位（0 或 1）
+	total : number       // 升级位总数，固定 1
+	idle : number        // 空闲升级位
+	list : UpgradeItem[] // 正在升级的宠物列表
+
+	constructor(pets : any[], ts : number, nowTs : number) {
+		this.list = collectPetUpgrading(pets, ts, nowTs)
+		this.total = PET_SLOT_TOTAL
+		const busyCount = countUnfinished(this.list)
+		this.busy = busyCount > PET_SLOT_TOTAL ? PET_SLOT_TOTAL : busyCount
+		this.idle = PET_SLOT_TOTAL - this.busy
+	}
+}
+
+// 宠物屋升级：只读 pets 一张表，与实验室完全独立
+// 宠物在宠物屋一次升一只，不占建筑工人、不占实验室；判定同样只看 timer > 0
+function collectPetUpgrading(pets : any[], ts : number, nowTs : number) : UpgradeItem[] {
+	const list : UpgradeItem[] = []
+	for (let i = 0; i < pets.length; i++) {
+		const p = pets[i] as any
+		const timer = p.timer as number
+		if (timer == null || timer <= 0) {
+			continue
+		}
+		const lvl = p.lvl != null ? p.lvl as number : 0
+		list.push(new UpgradeItem(`${p.data}`, ts + timer, lvl, lvl + 1, nowTs, '宠物'))
+	}
+	return list
+}

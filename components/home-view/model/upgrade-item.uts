@@ -1,0 +1,242 @@
+// 通用：单个升级项
+// 建筑 / 英雄 / 部队 / 攻城机器 / 法术 / 宠物 的升级项共用这一个类
+// 注意：json 中的 gear_up 只是"该建筑已完成改装"的永久状态标记，
+// 带 timer 时表示这个已改装好的建筑正在正常升级，等级照常 +1
+// 时间处理：以「绝对完成时间 finishTs」为唯一真相，剩余时间每次刷新时用当前时间现算，
+// 因此数据放多久都不会出现"剩余时间不减少"或"过了完成时间还显示剩余时间"的问题
+
+import { formatDuration, formatFinishTime, pickFinishTs } from './format.uts'
+import { HELPER_MAX_CYCLES, HELPER_SEGMENT_SEC } from './constants.uts'
+
+export class UpgradeItem {
+	id : string          // json 中对应对象的 data id（建筑、英雄、部队、法术等，后续可换成名称）
+	category : string    // 分类文本：部队 / 攻城机器 / 法术 / 宠物；建筑与英雄升级为空字符串
+	finishTs : number    // 绝对完成时间（秒级时间戳 = 数据 timestamp + timer），唯一真相
+	fromLevel : number   // 升级前等级（json 中的当前等级）
+	toLevel : number     // 升级后等级（当前等级 + 1）
+	upgradeTime : string // 剩余时间文本（由 finishTs 与当前时间实时计算）
+	finishTime : string  // 预计完成时间文本（今天 / 明天用相对说法，更远的用月-日）
+	finishSoon : boolean // 完成时间是否落在今天或明天，用于页面高亮
+	levelText : string   // 等级变化展示文本，供页面直接渲染
+	finished : boolean   // 是否已到达完成时间（到点后剩余时间显示"已完成"）
+	// ---- 帮手加速（只有带 helper 标记的升级项才有值）----
+	assisted : boolean          // 是否有帮手在协助（数据里出现 helper_recurrent / helper_timer）
+	assistSpeed : number        // 帮手等级 = 加速倍率（3 级表示 1 小时推进 3 小时）
+	assistRecurrent : boolean   // 是否「一直指派」（冷却结束自动继续协助）
+	assistCooldown : number     // 每段协助结束后的冷却时长（秒），来自 helpers 表的 helper_cooldown
+	assistActiveEndTs : number  // 本次加速段的结束时间（0 表示帮手当前不在加速段）
+	assistTag : string          // 页面徽标文字：加速 N 次 · 省 X / 一直指派 / 指派一次
+	assistSavedSec : number     // 帮手总共节省的秒数（原始完成时间 - 加速后完成时间）
+	assistFinishTs : number     // 加速后的最终完成时间（已外推后续冷却循环，0 表示算不出）
+	assistCycles : number       // 外推时实际用到的协助段数（即「加速几次」）
+	// ---- 魔法物品加速（研究药水 / 研究浓汤等，规则来自 static/magic-boosts.json）----
+	boosted : boolean           // 是否有魔法物品正在生效
+	boostName : string          // 生效的魔法物品名称，如「研究浓汤」
+	boostMultiplier : number    // 加速倍数（总速，4 表示 1 小时推进 4 小时）
+	boostEndTs : number         // 魔法物品增益的结束时间（0 表示没有生效）
+	boostFinishTs : number      // 魔法物品加速后的完成时间（0 表示未生效 / 算不出）
+	boostTag : string           // 页面徽标文字：研究浓汤 4倍速
+	effectiveFinishTs : number  // 最终生效的完成时间：三种来源里取最早的
+
+	constructor(id : string, finishTs : number, fromLevel : number, toLevel : number, nowTs : number, category : string = '') {
+		this.id = id
+		this.category = category
+		this.finishTs = finishTs
+		this.fromLevel = fromLevel
+		this.toLevel = toLevel
+		this.upgradeTime = ''
+		this.finishTime = ''
+		this.finishSoon = false
+		this.levelText = `${fromLevel}级 → ${toLevel}级`
+		this.finished = false
+		this.assisted = false
+		this.assistSpeed = 0
+		this.assistRecurrent = false
+		this.assistCooldown = 0
+		this.assistActiveEndTs = 0
+		this.assistTag = ''
+		this.assistSavedSec = 0
+		this.assistFinishTs = 0
+		this.assistCycles = 0
+		this.boosted = false
+		this.boostName = ''
+		this.boostMultiplier = 0
+		this.boostEndTs = 0
+		this.boostFinishTs = 0
+		this.boostTag = ''
+		this.effectiveFinishTs = finishTs
+		this.refresh(nowTs)
+	}
+
+	// 用当前时间重算剩余时间与完成时间文案
+	// 帮手与魔法物品都会给出各自的完成时间，取最早的那个作为真实完成时间
+	refresh(nowTs : number) {
+		this.finished = this.finishTs - nowTs <= 0
+		this.refreshAssist(nowTs)
+		const base = pickFinishTs(this.assistFinishTs, this.boostFinishTs, this.finishTs)
+		this.effectiveFinishTs = base
+		const remain = base - nowTs
+		this.finished = remain <= 0
+		this.upgradeTime = this.finished ? '已完成' : formatDuration(remain)
+		const label = formatFinishTime(base, nowTs)
+		this.finishTime = label.text
+		this.finishSoon = label.soon
+	}
+
+	// 帮手加速推算：升级本身由建筑工人 / 实验室按 1x 持续推进，帮手只在协助段内额外加速
+	// 协助段固定 1 小时（HELPER_SEGMENT_SEC），等级 N 表示这 1 小时推进 N 小时的工作量
+	// 一直指派时每段协助后进入 helper_cooldown 冷却（冷却期间仍按 1x 推进），冷却结束自动再加速
+	// 因此按「1x 推进 + 段内 N 倍」逐段模拟，直到剩余工作量归零，得到最终完成时间
+	refreshAssist(nowTs : number) {
+		this.assistSavedSec = 0
+		this.assistFinishTs = 0
+		this.assistCycles = 0
+		if (!this.assisted) {
+			this.assistTag = ''
+			return
+		}
+		const activeRemain = this.assistActiveEndTs > 0 ? this.assistActiveEndTs - nowTs : 0
+		// 推算不出加速时，徽标只说明指派方式
+		this.assistTag = this.assistRecurrent ? '一直指派' : '指派一次'
+		// 已完成 / 等级 1（1 小时只推进 1 小时，等于没有加速）→ 不做推算
+		if (this.finished || this.assistSpeed <= 1) {
+			return
+		}
+		// 既不在加速段、又不是一直指派 → 帮手不会再来，没有加速
+		if (activeRemain <= 0 && !this.assistRecurrent) {
+			return
+		}
+		// work = 剩余工作量（按 1x 工人速度折算的秒数）
+		let work = this.finishTs - nowTs
+		if (work <= 0) {
+			return
+		}
+		const speed = this.assistSpeed
+		const cool = this.assistCooldown > 0 ? this.assistCooldown : 0
+		const segCap = HELPER_SEGMENT_SEC * speed
+		let cursor = nowTs
+		let finish = 0
+		let cycles = 0
+		// 第一段：帮手此刻正在加速，剩余 activeRemain 秒按 N 倍推进
+		if (activeRemain > 0) {
+			const cap = activeRemain * speed
+			if (work <= cap) {
+				// 当前这一段内就能干完
+				finish = cursor + Math.floor(work / speed)
+				cycles = 1
+				work = 0
+			} else {
+				work -= cap
+				cursor += activeRemain
+				cycles = 1
+			}
+		}
+		// 后续循环：冷却（1x 推进）→ 协助段（N 倍推进），一直指派才会继续
+		let guard = 0
+		while (work > 0 && guard < HELPER_MAX_CYCLES) {
+			guard++
+			if (!this.assistRecurrent) {
+				// 指派一次：本段结束后帮手就停了，剩下全按 1x 推进
+				finish = cursor + work
+				work = 0
+				break
+			}
+			// 冷却期：工人正常推进，work 与时间 1:1 消耗
+			if (work <= cool) {
+				finish = cursor + work
+				work = 0
+				break
+			}
+			work -= cool
+			cursor += cool
+			// 下一段协助：1 小时推进 N 小时工作量
+			cycles++
+			if (work <= segCap) {
+				finish = cursor + Math.floor(work / speed)
+				work = 0
+				break
+			}
+			work -= segCap
+			cursor += HELPER_SEGMENT_SEC
+		}
+		// 超过段数上限仍未收敛：放弃加速推算，保持原始完成时间，避免给出离谱预测
+		if (work > 0 || finish <= 0 || cycles <= 0) {
+			return
+		}
+		this.assistFinishTs = finish
+		this.assistCycles = cycles
+		this.assistSavedSec = this.finishTs - finish
+		// 徽标同时给出「加速几次」与「省多少时间」，页面不再额外占一行
+		if (this.assistSavedSec > 0) {
+			this.assistTag = `加速 ${cycles} 次 · 省 ${formatDuration(this.assistSavedSec)}`
+		} else {
+			this.assistTag = `加速 ${cycles} 次`
+		}
+	}
+
+	// 魔法物品加速（研究药水 / 研究浓汤等）
+	// 规则：增益生效期间按 multiplier 倍速推进，增益结束后恢复 1 倍速
+	// work 是剩余工作量（按 1 倍速折算的秒数），增益窗口内能多推进 (multiplier - 1) 倍
+	applyMagicBoost(name : string, multiplier : number, boostEndTs : number, nowTs : number) {
+		if (multiplier <= 1) {
+			return
+		}
+		const work = this.finishTs - nowTs
+		if (work <= 0) {
+			return
+		}
+		const boostRemain = boostEndTs - nowTs
+		if (boostRemain <= 0) {
+			return
+		}
+		let finish = 0
+		if (work <= boostRemain * multiplier) {
+			// 增益窗口内就能干完：剩余时间按倍数缩短
+			finish = nowTs + Math.ceil(work / multiplier)
+		} else {
+			// 增益结束后剩下的工作量按 1 倍速继续推进
+			finish = boostEndTs + (work - boostRemain * multiplier)
+		}
+		this.boosted = true
+		this.boostName = name
+		this.boostMultiplier = multiplier
+		this.boostEndTs = boostEndTs
+		this.boostFinishTs = finish
+		this.boostTag = `${name} ${multiplier}倍速`
+		// 字段填好后重算一次，让加速后的完成时间立刻生效
+		this.refresh(nowTs)
+	}
+}
+
+// 统计仍在占用名额的项目数：只数「未完成」的（finishTs > 当前时间）
+// 已到完成时间的项目虽然还留在列表里显示"已完成"，但名额已经释放，不再计入
+export function countUnfinished(list : UpgradeItem[]) : number {
+	let n = 0
+	for (let i = 0; i < list.length; i++) {
+		if (!list[i].finished) {
+			n += 1
+		}
+	}
+	return n
+}
+
+// 给升级项挂上帮手加速信息：只有带 helper_recurrent / helper_timer 标记的记录才受帮手加速
+// helperLevel 为帮手等级（0 表示没有该帮手，直接跳过）；helperCooldown 为每段后的冷却秒数
+export function applyHelperAssist(item : UpgradeItem, rec : any, ts : number, helperLevel : number, helperCooldown : number, nowTs : number) {
+	if (helperLevel <= 0) {
+		return
+	}
+	const recurrent = rec.helper_recurrent == true
+	const timer = rec.helper_timer as number
+	const hasTimer = timer != null && timer > 0
+	if (!recurrent && !hasTimer) {
+		return
+	}
+	item.assisted = true
+	item.assistSpeed = helperLevel
+	item.assistRecurrent = recurrent
+	item.assistCooldown = helperCooldown > 0 ? helperCooldown : 0
+	item.assistActiveEndTs = hasTimer ? ts + timer : 0
+	// 字段填好后再算一次，保证加速完成时间立刻生效
+	item.refresh(nowTs)
+}

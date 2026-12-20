@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "categories": [
+    {
+      "id": "potion",
+      "name": "魔法药水"
+    },
+    {
+      "id": "snack",
+      "name": "魔法零食"
+    }
+  ],
+  "ignore": [
+    "clocktower_cooldown"
+  ],
+  "items": [
+    {
+      "key": "lab_boost",
+      "name": "研究药水",
+      "category": "potion",
+      "duration": 3600,
+      "multiplier": 24,
+      "targets": [
+        "lab"
+      ]
+    },
+    {
+      "key": "lab_consumable",
+      "name": "研究浓汤",
+      "category": "snack",
+      "duration": 3600,
+      "multiplier": 4,
+      "targets": [
+        "lab",
+        "pet"
+      ]
+    }
+  ]
+}

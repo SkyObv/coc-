@@ -1,0 +1,109 @@
+<template>
+	<!--
+		底部导航栏（单页面架构）
+		- 悬浮胶囊：固定在屏幕底部，浮于所有内容之上
+		- active 表示当前选中项，选中文字变白
+		- 点击通过 change 事件通知父组件切换内容，不再做页面跳转（避免闪屏）
+		- 显隐由父组件通过 v-show 控制：滚动时隐藏，静止后显示
+	-->
+	<view class="tab-bar" :class="{ hidden: !visible }">
+		<view class="tab-item" @click="switchTo('home')">
+			<text :class="active == 'home' ? 'tab-text tab-text-active' : 'tab-text'">首页</text>
+			<view class="tab-indicator" :class="{ 'tab-indicator-active': active == 'home' }"></view>
+		</view>
+		<view class="tab-item" @click="switchTo('notice')">
+			<text :class="active == 'notice' ? 'tab-text tab-text-active' : 'tab-text'">通知</text>
+			<view class="tab-indicator" :class="{ 'tab-indicator-active': active == 'notice' }"></view>
+		</view>
+		<view class="tab-item" @click="switchTo('settings')">
+			<text :class="active == 'settings' ? 'tab-text tab-text-active' : 'tab-text'">设置</text>
+			<view class="tab-indicator" :class="{ 'tab-indicator-active': active == 'settings' }"></view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="uts">
+	defineProps({
+		// 当前选中项：home / notice / settings
+		active: {
+			type: String,
+			default: 'home'
+		},
+		// 是否显示：true 显示，false 播放淡出+上滑动画后隐藏
+		visible: {
+			type: Boolean,
+			default: true
+		}
+	})
+
+	const emit = defineEmits(['change'])
+
+	// 点击切换：通知父组件切换显示的内容组件，不做页面跳转
+	const switchTo = (key: string) => {
+		emit('change', key)
+	}
+</script>
+
+<style>
+	.tab-bar {
+		/* 悬浮胶囊：固定在屏幕底部，浮于所有内容之上 */
+		position: fixed;
+		left: 16px;
+		right: 16px;
+		bottom: 12px;
+		z-index: 999;
+		height: 56px;
+		flex-direction: row;
+		/* 长条玻璃胶囊：渐变横跨，去掉兜底色让渐变正常渲染（与按钮写法一致） */
+		background-image: linear-gradient(to right, #1D4ED8, #4F46E5, #6D28D9);
+		border-radius: 28px;
+		border-width: 1px;
+		border-style: solid;
+		border-color: rgba(255, 255, 255, 0.4);
+		/* 悬浮阴影，增强浮起感 */
+		box-shadow: 0 6px 20px rgba(109, 40, 217, 0.4);
+		/* 显隐动画基础态：默认可见，过渡由 class 切换触发（避免首屏闪一下） */
+		opacity: 1;
+		transform: translateY(0px);
+		transition-property: opacity, transform;
+		transition-duration: 0.3s;
+		transition-timing-function: ease-out;
+	}
+
+	.tab-bar.hidden {
+		/* 隐藏态：淡出 + 向下滑出屏幕底部（出现时反向 = 从下向上弹回） */
+		opacity: 0;
+		transform: translateY(80px);
+	}
+
+	.tab-item {
+		flex: 1;
+		height: 56px;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+	}
+
+	.tab-text {
+		font-size: 14px;
+		color: rgba(255, 255, 255, 0.65);
+	}
+
+	.tab-text-active {
+		color: #FFFFFF;
+		font-weight: 600;
+	}
+
+	.tab-indicator {
+		/* 选中项文字下方的白色小圆点：未选中透明，选中显白色，精致的选中反馈 */
+		width: 4px;
+		height: 4px;
+		margin-top: 4px;
+		border-radius: 2px;
+		background-color: transparent;
+	}
+
+	.tab-indicator-active {
+		background-color: #FFFFFF;
+	}
+</style>

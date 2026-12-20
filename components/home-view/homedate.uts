@@ -1,0 +1,140 @@
+// 首页数据的入口层：只负责「读文件 / 缓存 / 定时刷新 / 通知重建」
+// 具体的数据模型已拆到 model 目录，按职责分文件维护：
+//   model/constants.uts    常量（data id、帮手段时长、研究位数量）
+//   model/format.uts       时间格式化与通用取值工具
+//   model/upgrade-item.uts 单个升级项（含帮手加速 / 魔法物品加速推算）
+//   model/helper-info.uts  帮手小屋（建筑工人学徒 / 实验室助手）
+//   model/builder-info.uts 建筑工人（建筑 + 英雄升级）
+//   model/lab-info.uts     实验室（部队 / 攻城机器 / 法术）
+//   model/pet-info.uts     宠物屋
+//   model/magic-boost.uts  魔法物品规则（读 static/magic-boosts.json）
+//   model/home-date.uts    玩家数据对象与组装逻辑
+
+import { ref } from 'vue'
+import { DATA_DIR, getDataFilePath } from '@/utils/userdata.uts'
+import { HomeDate, buildHomeDate } from './model/home-date.uts'
+import { nowSeconds } from './model/format.uts'
+
+// 响应式列表：有几个数据文件就创建几个 HomeDate 对象
+export const homeList = ref<HomeDate[]>([])
+
+// 已解析成功的玩家原始数据缓存（非响应式）：
+// 定时刷新时直接据此重建 HomeDate，无需重新读文件
+const parsedDates : any[] = []
+
+// 列表重建的订阅者：通知编排（utils/notify.uts）通过它跟随数据变化自动重排闹钟
+type RebuildListener = () => void
+const rebuildListeners : RebuildListener[] = []
+
+// 注册重建回调：列表每次重建后都会被调用
+export function onHomeDateRebuilt(listener : RebuildListener) {
+	rebuildListeners.push(listener)
+}
+
+// 用缓存重建整个列表：每分钟定时调用，剩余时间随之减少、到点显示"已完成"
+export function rebuildList() {
+	const nowTs = nowSeconds()
+	const arr : HomeDate[] = []
+	for (let i = 0; i < parsedDates.length; i++) {
+		arr.push(buildHomeDate(parsedDates[i], nowTs))
+	}
+	// 整体替换数组引用，确保视图层一定重新渲染
+	homeList.value = arr
+	for (let i = 0; i < rebuildListeners.length; i++) {
+		rebuildListeners[i]()
+	}
+}
+
+// 解析单个 json 文本，成功则存入缓存并重建列表
+// fileName 为磁盘上的真实文件名，用于后续删除
+// 文件损坏 / 缺少 tag、timestamp 时返回 false，跳过该文件
+function parseAndPush(text : string, fileName : string) : boolean {
+	try {
+		const obj = JSON.parse(text) as any
+		const tag = obj.tag as string
+		const ts = obj.timestamp as number
+		if (tag == null || ts == null) {
+			return false
+		}
+		// 文件名挂在解析结果上，rebuildList 时再取出塞进 HomeDate
+		obj.__fileName = fileName
+		parsedDates.push(obj)
+		rebuildList()
+		return true
+	} catch (e) {
+		return false
+	}
+}
+
+// 串行读取：读完一个再读下一个，保证卡片顺序稳定；单个文件失败不影响其余文件
+function readFilesAt(fs : any, files : string[], index : number) {
+	if (index >= files.length) {
+		return
+	}
+	fs.readFile({
+		filePath: getDataFilePath(files[index]),
+		encoding: 'utf-8',
+		success: (res : any) => {
+			parseAndPush(res.data as string, files[index])
+			readFilesAt(fs, files, index + 1)
+		},
+		fail: () => {
+			readFilesAt(fs, files, index + 1)
+		}
+	} as any)
+}
+
+// 加载数据：清空列表 → 扫描 DATA_DIR 下所有 json → 逐个读取重新渲染
+// 同步保存成功后再次调用本函数，即可实现首页自动刷新
+export function loadHomeDate() {
+	// 先清空列表和缓存，避免重新加载后出现重复卡片
+	homeList.value.splice(0, homeList.value.length)
+	parsedDates.splice(0, parsedDates.length)
+	try {
+		// 目录列表 API 名为 readdir（全小写，沿用微信规范），不是 readDir
+		const fs = uni.getFileSystemManager()
+		fs.readdir({
+			dirPath: DATA_DIR,
+			success: (res : any) => {
+				const files = res.files as string[]
+				const jsonFiles : string[] = []
+				for (let i = 0; i < files.length; i++) {
+					if (files[i].endsWith('.json')) {
+						jsonFiles.push(files[i])
+					}
+				}
+				readFilesAt(fs, jsonFiles, 0)
+			},
+			fail: (err : any) => {
+				console.log('读取目录失败', DATA_DIR, JSON.stringify(err))
+			}
+		} as any)
+	} catch (e) {
+		// 兜底：API 异常时只记录日志，不让模块加载崩溃导致页面白屏
+		console.log('读取目录异常', JSON.stringify(e))
+	}
+}
+
+// 每分钟刷新一次剩余时间：以 finishTs 为基准用当前时间现算
+// 只重建列表数据，不重新读文件，开销很小
+let tickTimer : number = -1
+
+export function startTick() {
+	if (tickTimer >= 0) {
+		return
+	}
+	tickTimer = setInterval(() => {
+		rebuildList()
+	}, 60000) as number
+}
+
+export function stopTick() {
+	if (tickTimer >= 0) {
+		clearInterval(tickTimer)
+		tickTimer = -1
+	}
+}
+
+// 模块加载时执行一次：加载数据 + 启动每分钟刷新
+loadHomeDate()
+startTick()

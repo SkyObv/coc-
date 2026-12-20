@@ -1,0 +1,269 @@
+// 升级完成通知的编排中心（业务层）
+// 职责：
+// 1. 把首页升级数据（建筑工人 / 实验室 / 宠物屋）翻译成系统闹钟，交给 coc-notify 插件登记
+// 2. 维护「通知开关」「提前提醒」两个设置项，持久化到本地存储
+// 3. 数据每分钟重建一次后自动重排闹钟，升级完成 / 玩家被删除时自动取消对应闹钟
+// 用法：import { syncAlarms, notifyEnabled } from '@/utils/notify.uts'
+
+import { ref } from 'vue'
+import { homeList, onHomeDateRebuilt } from '@/components/home-view/homedate.uts'
+import { UpgradeItem } from '@/components/home-view/model/upgrade-item.uts'
+import {
+  scheduleNotify,
+  cancelNotify,
+  cancelAllNotify,
+  rearmAll,
+  getPendingNotifies,
+  areNotificationsEnabled,
+  canScheduleExactAlarms,
+  requestNotifyPermission,
+  openNotificationSettings,
+  openExactAlarmSettings,
+  isIgnoringBatteryOptimizations,
+  requestIgnoreBatteryOptimizations,
+  openAutoStartSettings,
+  setAlarmMode,
+  getAlarmMode,
+  AlarmMode,
+  NotifyOptions,
+  NotifyPendingItem
+} from '@/uni_modules/coc-notify'
+
+const KEY_ENABLED : string = 'coc_notify_enabled'
+const KEY_ADVANCE : string = 'coc_notify_advance'
+// 设置页「测试提醒」的 key 前缀：这类临时提醒不参与数据对齐，避免被同步逻辑误撤销
+const TEST_PREFIX : string = 'test|'
+
+// 通知总开关：默认开启
+export const notifyEnabled = ref(true)
+// 提前提醒分钟数：0 表示准时提醒（默认）
+export const advanceMinutes = ref(0)
+// 闹钟登记方式：exact 普通精确闹钟（默认，不占状态栏闹钟图标）/ alarmClock 系统级闹钟
+export const alarmMode = ref<AlarmMode>('exact')
+// 权限状态刷新信号：每次重排递增，设置页监听它重新读取系统权限状态
+export const permRevision = ref(0)
+
+// 读取本地设置，没有记录时保持默认值（开启 + 准时）
+function readSetting(key : string) : string {
+  try {
+    const v = uni.getStorageSync(key)
+    if (v == null) {
+      return ''
+    }
+    return v as string
+  } catch (e) {
+    return ''
+  }
+}
+
+function writeSetting(key : string, value : string) {
+  try {
+    uni.setStorageSync(key, value)
+  } catch (e) {
+    console.log('保存通知设置失败', key)
+  }
+}
+
+function initSettings() {
+  const e = readSetting(KEY_ENABLED)
+  notifyEnabled.value = e.length == 0 ? true : e == '1'
+  const a = readSetting(KEY_ADVANCE)
+  if (a.length > 0) {
+    advanceMinutes.value = parseInt(a)
+  }
+  // 闹钟方式直接读插件内的持久化值：插件在冷启动 / 开机广播时读的也是同一份，避免两份存储不一致
+  alarmMode.value = getAlarmMode()
+}
+
+// 单条升级的提醒时间：完成时间往前推 advance 分钟
+// 若提前提醒的时间点已经过去（例如临时把提前量改大），退回准时提醒，避免这条提醒被整条丢掉
+function triggerAtOf(finishTs : number, nowMs : number) : number {
+  let at = (finishTs - advanceMinutes.value * 60) * 1000
+  if (at <= nowMs + 2000) {
+    at = finishTs * 1000
+  }
+  return at
+}
+
+// 一条待提醒：key 由 玩家 + 类别 + 项目 + 生效完成时间 拼成，同一升级项只会有一条
+// 用 effectiveFinishTs 而不是原始 finishTs：帮手一直指派无法取消，加速后的时间才是真实完成时间
+function buildKey(playerTag : string, kind : string, up : UpgradeItem) : string {
+  return `${playerTag}|${kind}|${up.category}|${up.id}|${up.effectiveFinishTs}`
+}
+
+function appendDesired(list : NotifyPendingItem[], playerTag : string, kind : string, ups : UpgradeItem[], nowMs : number) {
+  for (let i = 0; i < ups.length; i++) {
+    const up = ups[i]
+    // 已完成的项目不再提醒
+    if (up.finished) {
+      continue
+    }
+    const at = triggerAtOf(up.effectiveFinishTs, nowMs)
+    if (at <= nowMs + 2000) {
+      continue
+    }
+    const detail = up.category.length > 0 ? `${up.category}：${up.id} ${up.levelText}` : `${up.id} ${up.levelText}`
+    const item : NotifyPendingItem = {
+      key: buildKey(playerTag, kind, up),
+      triggerAtMs: at,
+      title: `${kind}升级完成 · ${playerTag}`,
+      content: detail
+    }
+    list.push(item)
+  }
+}
+
+// 把当前所有玩家的升级数据翻译成期望的提醒清单
+function buildDesired(nowMs : number) : NotifyPendingItem[] {
+  const list : NotifyPendingItem[] = []
+  const players = homeList.value
+  for (let i = 0; i < players.length; i++) {
+    const p = players[i]
+    appendDesired(list, p.id, '建筑工人', p.builder.list, nowMs)
+    appendDesired(list, p.id, '实验室', p.lab.list, nowMs)
+    appendDesired(list, p.id, '宠物屋', p.pet.list, nowMs)
+  }
+  return list
+}
+
+function containsKey(list : NotifyPendingItem[], key : string) : boolean {
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].key == key) {
+      return true
+    }
+  }
+  return false
+}
+
+function findPending(list : NotifyPendingItem[], key : string) : NotifyPendingItem | null {
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].key == key) {
+      return list[i]
+    }
+  }
+  return null
+}
+
+// 核心同步：以「当前数据」为准，把系统闹钟对齐到期望清单
+// - 系统里有、数据里已经没有的 → 取消（升级完成 / 玩家删除 / 开关关闭）
+// - 时间不一致的 → 覆盖登记
+// 每分钟由 rebuildList 触发一次，开销很小（只有变化时才真正写闹钟）
+export function syncAlarms() {
+  if (!notifyEnabled.value) {
+    return
+  }
+  const nowMs = Date.now()
+  const desired = buildDesired(nowMs)
+  const pending = getPendingNotifies()
+  for (let i = 0; i < pending.length; i++) {
+    // 测试提醒是临时条目，不在升级数据里，跳过不撤销
+    if (pending[i].key.startsWith(TEST_PREFIX)) {
+      continue
+    }
+    if (!containsKey(desired, pending[i].key)) {
+      cancelNotify(pending[i].key)
+    }
+  }
+  for (let i = 0; i < desired.length; i++) {
+    const d = desired[i]
+    const p = findPending(pending, d.key)
+    if (p == null || Math.abs(p.triggerAtMs - d.triggerAtMs) > 1000) {
+      const options : NotifyOptions = {
+        key: d.key,
+        triggerAtMs: d.triggerAtMs,
+        title: d.title,
+        content: d.content
+      }
+      scheduleNotify(options)
+    }
+  }
+}
+
+// 开关：关闭时立刻撤销全部系统闹钟；开启时按当前数据重新登记
+export function setNotifyEnabled(on : boolean) {
+  notifyEnabled.value = on
+  writeSetting(KEY_ENABLED, on ? '1' : '0')
+  if (on) {
+    syncAlarms()
+  } else {
+    cancelAllNotify()
+  }
+}
+
+// 提前提醒：改完立即重排，通知页上的时间会同步变化
+export function setAdvanceMinutes(minutes : number) {
+  advanceMinutes.value = minutes
+  writeSetting(KEY_ADVANCE, `${minutes}`)
+  syncAlarms()
+}
+
+// 闹钟登记方式：改完立即按新方式重排（两种方式用的是不同系统 API，已登记的闹钟必须重建）
+export function setNotifyAlarmMode(mode : AlarmMode) {
+  if (alarmMode.value == mode) {
+    return
+  }
+  alarmMode.value = mode
+  setAlarmMode(mode)
+  if (notifyEnabled.value) {
+    rearmAll()
+    syncAlarms()
+  }
+}
+
+// 权限状态（设置页展示用）
+export function notifyAllowed() : boolean {
+  return areNotificationsEnabled()
+}
+
+export function exactAlarmAllowed() : boolean {
+  return canScheduleExactAlarms()
+}
+
+export function askNotifyPermission(callback : (granted : boolean) => void) {
+  requestNotifyPermission(callback)
+}
+
+export function gotoNotificationSettings() {
+  openNotificationSettings()
+}
+
+export function gotoExactAlarmSettings() {
+  openExactAlarmSettings()
+}
+
+// 是否已被加入电池优化白名单：未加入时，多任务上滑清理会连带清掉系统闹钟
+export function batteryWhitelisted() : boolean {
+  return isIgnoringBatteryOptimizations()
+}
+
+// 弹出系统「忽略电池优化」授权框；已加入白名单则改为打开电池优化列表
+export function askBatteryWhitelist() {
+  requestIgnoreBatteryOptimizations()
+}
+
+// 打开厂商自启动管理页：返回 true 表示进到了厂商页面，false 表示已兜底打开应用信息页
+export function gotoAutoStartSettings() : boolean {
+  return openAutoStartSettings()
+}
+
+// 手动重排：用于用户改完系统权限后立即生效
+// 先按本地记录补登记一遍（系统可能已清掉闹钟），再与当前升级数据对齐
+export function resyncAlarms() {
+  if (notifyEnabled.value) {
+    rearmAll()
+    syncAlarms()
+  }
+  // 通知设置页重新读取权限状态（用户可能刚从系统设置授权完返回）
+  permRevision.value++
+}
+
+// 模块加载时：读取设置 → 按历史记录重新登记闹钟（应用被强行停止后系统会清空闹钟，这里补回来）
+initSettings()
+if (notifyEnabled.value) {
+  rearmAll()
+}
+
+// 数据每分钟重建后自动重排，保证系统闹钟始终和升级数据一致
+onHomeDateRebuilt(() => {
+  syncAlarms()
+})

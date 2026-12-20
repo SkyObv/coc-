@@ -1,0 +1,36 @@
+<template>
+	<!--
+		顶部导航栏（占位，暂不放内容）
+		- 高度 88px：上方 44px 为状态栏区域，下方 44px 为导航内容区
+		- 占据正常文档流，页面内容从它下方开始，无需额外占位
+	-->
+	<view class="nav-bar">
+		<view class="nav-content">
+			<slot></slot>
+		</view>
+	</view>
+</template>
+
+<script setup lang="uts">
+	// 纯展示组件，无需逻辑
+</script>
+
+<style>
+	.nav-bar {
+		height: 88px;
+		/* 不透明纯白背景 + 底部发丝分隔线 */
+		background-color: #FFFFFF;
+		border-bottom-width: 1px;
+		border-bottom-style: solid;
+		border-bottom-color: rgba(0, 0, 0, 0.06);
+	}
+
+	.nav-content {
+		/* 避开状态栏区域，内容在下方 44px 内垂直居中 */
+		height: 44px;
+		margin-top: 44px;
+		flex-direction: row;
+		align-items: center;
+		justify-content: center;
+	}
+</style>

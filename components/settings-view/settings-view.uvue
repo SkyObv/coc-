@@ -1,0 +1,446 @@
+<template>
+	<!-- 设置内容区：通知开关、提前提醒、系统权限与调试入口 -->
+	<scroll-view class="view" direction="vertical" @scroll="onScroll">
+		<!-- 顶部占位：与顶部导航栏拉开距离 -->
+		<view class="tab-high"></view>
+
+		<!-- 通知总开关 -->
+		<page-container>
+			<view class="row">
+				<view class="row-main">
+					<text class="row-title">升级完成提醒</text>
+					<text class="row-desc">到点弹系统横幅通知（声音 + 震动），应用退出后也能提醒</text>
+				</view>
+				<switch :checked="notifyEnabled" @change="onToggleNotify"></switch>
+			</view>
+		</page-container>
+
+		<!-- 提前提醒：默认准时 -->
+		<page-container>
+			<view class="row-main">
+				<text class="row-title">提前提醒</text>
+				<text class="row-desc">默认准时提醒；提前量只影响提醒时间，不影响升级完成时间</text>
+			</view>
+			<view class="chips">
+				<view class="chip" :class="{ 'chip-active': advanceMinutes == option.value, 'chip-off': !notifyEnabled }"
+					v-for="(option, index) in advanceOptions" :key="index" @click="onPickAdvance(option.value)">
+					<text class="chip-text" :class="{ 'chip-text-active': advanceMinutes == option.value }">{{ option.label }}</text>
+				</view>
+			</view>
+		</page-container>
+
+		<!-- 闹钟方式：普通精确闹钟 / 系统级闹钟，用户可按自己的 ROM 表现选择 -->
+		<page-container>
+			<view class="row-main">
+				<text class="row-title">闹钟方式</text>
+				<text class="row-desc">{{ alarmModeDesc }}</text>
+			</view>
+			<view class="chips">
+				<view class="chip" :class="{ 'chip-active': alarmMode == option.value, 'chip-off': !notifyEnabled }"
+					v-for="(option, index) in alarmModeOptions" :key="index" @click="onPickAlarmMode(option.value)">
+					<text class="chip-text" :class="{ 'chip-text-active': alarmMode == option.value }">{{ option.label }}</text>
+				</view>
+			</view>
+		</page-container>
+
+		<!-- 系统权限：通知权限 / 精确闹钟，未开启时通知可能不弹或延迟 -->
+		<page-container>
+			<view class="row-main">
+				<text class="row-title">系统权限</text>
+				<text class="row-desc">权限缺失时提醒会失效，建议两项都保持已开启</text>
+			</view>
+			<view class="perm-row">
+				<view class="row-main">
+					<text class="perm-name">通知权限</text>
+					<text class="perm-state" :class="{ ok: notifyOk }">{{ notifyOk ? '已开启' : '未开启，通知不会弹出' }}</text>
+				</view>
+				<view class="perm-btn" @click="onOpenNotifySettings">
+					<text class="perm-btn-text">{{ notifyOk ? '查看' : '去开启' }}</text>
+				</view>
+			</view>
+			<view class="perm-row">
+				<view class="row-main">
+					<text class="perm-name">精确闹钟</text>
+					<text class="perm-state" :class="{ ok: exactOk }">{{ exactOk ? '已开启' : '未开启，提醒可能延迟' }}</text>
+				</view>
+				<view class="perm-btn" @click="onOpenExactSettings">
+					<text class="perm-btn-text">{{ exactOk ? '查看' : '去开启' }}</text>
+				</view>
+			</view>
+			<view class="perm-row">
+				<view class="row-main">
+					<text class="perm-name">后台运行保护</text>
+					<text class="perm-state" :class="{ ok: batteryOk }">{{ batteryOk ? '已加入电池优化白名单' : '未加入，上滑清理应用后提醒会失效' }}</text>
+				</view>
+				<view class="perm-btn" @click="onBatteryWhitelist">
+					<text class="perm-btn-text">{{ batteryOk ? '查看' : '去设置' }}</text>
+				</view>
+			</view>
+			<view class="perm-row">
+				<view class="row-main">
+					<text class="perm-name">自启动</text>
+					<text class="perm-state">需在系统设置中手动开启，否则清理应用后闹钟会被撤销</text>
+				</view>
+				<view class="perm-btn" @click="onAutoStart">
+					<text class="perm-btn-text">去开启</text>
+				</view>
+			</view>
+			<view class="perm-row">
+				<view class="row-main">
+					<text class="perm-name">重新编排</text>
+					<text class="perm-state">按当前升级数据重新登记系统闹钟</text>
+				</view>
+				<view class="perm-btn" @click="onResync">
+					<text class="perm-btn-text">重排</text>
+				</view>
+			</view>
+			<view class="perm-row">
+				<view class="row-main">
+					<text class="perm-name">测试提醒</text>
+					<text class="perm-state">5 秒后弹出一条测试通知，可先退回桌面验证</text>
+				</view>
+				<view class="perm-btn" @click="onTest">
+					<text class="perm-btn-text">测试</text>
+				</view>
+			</view>
+		</page-container>
+
+		<!-- 底部占位，避免内容被悬浮的胶囊导航栏遮挡 -->
+		<view class="tab-safe"></view>
+	</scroll-view>
+</template>
+
+<script setup lang="uts">
+	import { ref, computed, watch } from 'vue'
+	import {
+		notifyEnabled,
+		advanceMinutes,
+		setNotifyEnabled,
+		setAdvanceMinutes,
+		notifyAllowed,
+		exactAlarmAllowed,
+		askNotifyPermission,
+		gotoNotificationSettings,
+		gotoExactAlarmSettings,
+		batteryWhitelisted,
+		askBatteryWhitelist,
+		gotoAutoStartSettings,
+		alarmMode,
+		setNotifyAlarmMode,
+		permRevision,
+		resyncAlarms
+	} from '@/utils/notify.uts'
+	import { refreshNotices } from '@/components/notice-view/notice.uts'
+	import { scheduleNotify, NotifyOptions, AlarmMode } from '@/uni_modules/coc-notify'
+
+	// 提前提醒选项：0 表示准时
+	class AdvanceOption {
+		label : string
+		value : number
+
+		constructor(label : string, value : number) {
+			this.label = label
+			this.value = value
+		}
+	}
+
+	const advanceOptions : AdvanceOption[] = [
+		new AdvanceOption('准时', 0),
+		new AdvanceOption('提前 1 分', 1),
+		new AdvanceOption('提前 5 分', 5),
+		new AdvanceOption('提前 10 分', 10),
+		new AdvanceOption('提前 30 分', 30),
+		new AdvanceOption('提前 1 小时', 60)
+	]
+
+	// 闹钟方式选项：默认普通精确闹钟，不占用状态栏闹钟图标
+	class AlarmModeOption {
+		label : string
+		value : AlarmMode
+
+		constructor(label : string, value : AlarmMode) {
+			this.label = label
+			this.value = value
+		}
+	}
+
+	const alarmModeOptions : AlarmModeOption[] = [
+		new AlarmModeOption('普通精确闹钟', 'exact'),
+		new AlarmModeOption('系统级闹钟', 'alarmClock')
+	]
+
+	// 当前方式的说明文案：直接告诉用户两种方式的取舍，避免来回切换试错
+	const alarmModeDesc = computed(() : string => {
+		return alarmMode.value == 'alarmClock'
+			? '系统级闹钟，清理应用后更不容易被撤销；状态栏会显示闹钟图标'
+			: '普通精确闹钟，不占用状态栏图标；清理应用后可能被系统撤销'
+	})
+
+	const props = defineProps({
+		// 由父组件控制：滚动时隐藏、静止后显示，与底部导航栏同步
+		visible: {
+			type: Boolean,
+			default: true
+		}
+	})
+
+	const emit = defineEmits(['scroll'])
+	// 滚动时通知父组件，用于控制底部导航栏显隐
+	const onScroll = () => {
+		emit('scroll')
+	}
+
+	// 权限状态：只在设置页可见时刷新，进入系统设置改完权限回来就能看到最新状态
+	const notifyOk = ref(false)
+	const exactOk = ref(false)
+	const batteryOk = ref(false)
+
+	const refreshPerm = () => {
+		notifyOk.value = notifyAllowed()
+		exactOk.value = exactAlarmAllowed()
+		batteryOk.value = batteryWhitelisted()
+	}
+
+	// 开关：关闭立即撤销全部闹钟；开启时同步登记并按需申请通知权限
+	const onToggleNotify = (e : UniSwitchChangeEvent) => {
+		const on = e.detail.value
+		setNotifyEnabled(on)
+		refreshNotices()
+		if (on) {
+			askNotifyPermission((granted : boolean) => {
+				refreshPerm()
+				if (!granted) {
+					uni.showToast({ title: '未获得通知权限，提醒不会显示', icon: 'none' })
+				}
+			})
+		} else {
+			uni.showToast({ title: '已关闭提醒', icon: 'none' })
+		}
+	}
+
+	// 选择提前量：关闭状态下不可选，避免误解为已生效
+	const onPickAdvance = (value : number) => {
+		if (!notifyEnabled.value) {
+			uni.showToast({ title: '请先开启提醒', icon: 'none' })
+			return
+		}
+		if (advanceMinutes.value == value) {
+			return
+		}
+		setAdvanceMinutes(value)
+		refreshNotices()
+	}
+
+	const onOpenNotifySettings = () => {
+		gotoNotificationSettings()
+	}
+
+	// 选择闹钟方式：切换后立即按新方式重排，通知页上的下次提醒会随之重建
+	const onPickAlarmMode = (value : AlarmMode) => {
+		if (!notifyEnabled.value) {
+			uni.showToast({ title: '请先开启提醒', icon: 'none' })
+			return
+		}
+		if (alarmMode.value == value) {
+			return
+		}
+		setNotifyAlarmMode(value)
+		refreshNotices()
+		uni.showToast({
+			title: value == 'alarmClock' ? '已切换为系统级闹钟' : '已切换为普通精确闹钟',
+			icon: 'none'
+		})
+	}
+
+	const onOpenExactSettings = () => {
+		gotoExactAlarmSettings()
+	}
+
+	// 后台运行保护：未加入白名单时弹系统授权框，已加入则跳到电池优化列表供用户核对
+	const onBatteryWhitelist = () => {
+		askBatteryWhitelist()
+	}
+
+	// 自启动：系统没有查询接口，只能引导到厂商的自启动管理页
+	const onAutoStart = () => {
+		const opened = gotoAutoStartSettings()
+		uni.showToast({
+			title: opened ? '请在自启动列表中找到本应用并开启' : '未找到自启动页，请在应用权限中手动开启',
+			icon: 'none'
+		})
+	}
+
+	// 手动重排：用户改完系统权限后立即重新登记闹钟
+	const onResync = () => {
+		resyncAlarms()
+		refreshNotices()
+		refreshPerm()
+		uni.showToast({ title: '已重新编排', icon: 'success' })
+	}
+
+	// 测试提醒：5 秒后触发一条真实系统通知，用于验证权限与闹钟链路
+	const onTest = () => {
+		if (!notifyEnabled.value) {
+			uni.showToast({ title: '请先开启提醒', icon: 'none' })
+			return
+		}
+		const now = Date.now()
+		const options : NotifyOptions = {
+			key: `test|${now}`,
+			triggerAtMs: now + 5000,
+			title: '测试提醒',
+			content: '如果你看到这条通知，说明提醒功能正常'
+		}
+		const result = scheduleNotify(options)
+		refreshNotices()
+		// 非精确闹钟在应用退到后台后会被系统批量延后（最多可延迟一小时），必须明确提示用户
+		if (result == 'exact') {
+			uni.showToast({ title: '5 秒后弹出，可退回桌面查看', icon: 'none' })
+		} else {
+			uni.showToast({ title: '无精确闹钟权限，退到后台可能延迟很久', icon: 'none' })
+		}
+	}
+
+	watch(() : boolean => {
+		return props.visible
+	}, (val : boolean) => {
+		if (val) {
+			refreshPerm()
+			refreshNotices()
+		}
+	}, { immediate: true })
+
+	// 重排信号：从系统设置授权完返回时自动重排，这里同步刷新权限状态显示
+	watch(() : number => {
+		return permRevision.value
+	}, () => {
+		refreshPerm()
+		refreshNotices()
+	})
+</script>
+
+<style>
+	.view {
+		/* 占满导航栏与底部栏之间的剩余高度，内容超出可滚动 */
+		flex: 1;
+	}
+
+	.tab-high {
+		/* 顶部留白：与首页保持一致，让卡片不紧贴顶部导航栏 */
+		height: 10px;
+	}
+
+	.tab-safe {
+		/* 胶囊导航栏高度 56 + 底部偏移 12 + 留白 12 */
+		height: 80px;
+	}
+
+	.row {
+		/* 开关行：左侧说明占满剩余宽度，右侧开关固定 */
+		flex-direction: row;
+		align-items: center;
+		justify-content: space-between;
+	}
+
+	.row-main {
+		/* 文本区：标题在上、说明在下；放在横向行里时自动占满剩余宽度 */
+		flex: 1;
+		flex-direction: column;
+		margin-right: 12px;
+	}
+
+	.row-title {
+		font-size: 16px;
+		font-weight: 500;
+		color: #1F2329;
+	}
+
+	.row-desc {
+		font-size: 12px;
+		color: #8A8F99;
+		margin-top: 6px;
+		line-height: 18px;
+	}
+
+	.chips {
+		/* 提前量选项：自动换行排列 */
+		flex-direction: row;
+		flex-wrap: wrap;
+		margin-top: 12px;
+	}
+
+	.chip {
+		/* 选项胶囊：未选中为浅灰底，选中为主色底 */
+		padding-left: 12px;
+		padding-right: 12px;
+		padding-top: 6px;
+		padding-bottom: 6px;
+		margin-right: 8px;
+		margin-top: 8px;
+		border-radius: 14px;
+		background-color: rgba(31, 35, 41, 0.06);
+	}
+
+	.chip-active {
+		background-color: rgba(79, 70, 229, 0.14);
+	}
+
+	.chip-off {
+		/* 通知关闭时选项变淡，表示暂不可用 */
+		opacity: 0.45;
+	}
+
+	.chip-text {
+		font-size: 12px;
+		color: #4E5969;
+	}
+
+	.chip-text-active {
+		color: #4F46E5;
+		font-weight: 500;
+	}
+
+	.perm-row {
+		/* 权限行：左侧名称与状态，右侧按钮 */
+		flex-direction: row;
+		align-items: center;
+		justify-content: space-between;
+		margin-top: 10px;
+		padding-top: 10px;
+		border-top-width: 1px;
+		border-top-style: solid;
+		border-top-color: #E5E8EF;
+	}
+
+	.perm-name {
+		font-size: 14px;
+		font-weight: 500;
+		color: #1F2329;
+	}
+
+	.perm-state {
+		font-size: 12px;
+		color: #DD524D;
+		margin-top: 4px;
+	}
+
+	.perm-state.ok {
+		color: #34A853;
+	}
+
+	.perm-btn {
+		/* 右侧小胶囊按钮 */
+		padding-left: 12px;
+		padding-right: 12px;
+		padding-top: 6px;
+		padding-bottom: 6px;
+		border-radius: 14px;
+		background-color: rgba(79, 70, 229, 0.12);
+	}
+
+	.perm-btn-text {
+		font-size: 12px;
+		color: #4F46E5;
+		font-weight: 500;
+	}
+</style>

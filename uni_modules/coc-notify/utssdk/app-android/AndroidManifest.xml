@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 弹通知：Android 13+ 还需要在代码里动态申请 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 精确闹钟：Android 12+ 想准点触发必须有它 -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!-- 精确闹钟兜底：targetSdk 33+ 的应用在 Android 14 起默认拿不到 SCHEDULE_EXACT_ALARM，
+         必须由用户去系统设置里手动开启，否则只能退化成非精确闹钟（后台可能延迟数十分钟甚至一小时）。
+         USE_EXACT_ALARM 属于安装即授予的普通权限，Android 13+ 声明后可直接使用精确闹钟，无需用户手动授权 -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <!-- 通知震动 -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- 闹钟唤醒时短暂持有唤醒锁，保证通知能弹出来 -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 开机后恢复已编排的闹钟 -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 弹出「忽略电池优化」授权框：加入白名单后，多任务上滑清理不会连带清掉闹钟 -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <application>
+        <!-- 闹钟触发 / 开机 / 应用更新 的统一入口
+             android:name = uts.sdk.modules.<插件id转驼峰>.<类名>
+             exported=false：只允许系统与本应用自己触发 -->
+        <receiver
+            android:name="uts.sdk.modules.cocNotify.AlarmReceiver"
+            android:enabled="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="coc.notify.FIRE" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

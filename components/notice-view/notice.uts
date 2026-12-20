@@ -1,0 +1,90 @@
+// 通知页数据层：把插件里已编排的待提醒记录整理成可直接渲染的列表
+// 规则：按触发时间从快到慢排序；已到点的记录由插件侧自动删除，这里也会过滤掉
+
+import { ref } from 'vue'
+import { getPendingNotifies, NotifyPendingItem } from '@/uni_modules/coc-notify'
+
+// 列表里的一行
+export class NoticeItem {
+	key : string        // 唯一标识，用作 v-for 的 key
+	title : string      // 通知标题（如：建筑工人升级完成 · #TAG）
+	content : string    // 通知正文（如：1000015 5级 → 6级）
+	triggerAtMs : number // 绝对提醒时间（毫秒）
+	timeText : string   // 提醒时间文本（今天 18:20 / 明天 09:00 / 12-25 09:00）
+	remainText : string // 距离提醒的剩余时间文本（2天19小时 / 45分 / 即将提醒）
+
+	constructor(key : string, title : string, content : string, triggerAtMs : number, nowMs : number) {
+		this.key = key
+		this.title = title
+		this.content = content
+		this.triggerAtMs = triggerAtMs
+		this.timeText = formatWhen(triggerAtMs, nowMs)
+		this.remainText = formatRemain(triggerAtMs - nowMs)
+	}
+}
+
+function pad2(n : number) : string {
+	return n < 10 ? `0${n}` : `${n}`
+}
+
+// 提醒时间：同一天显示「今天」，次日显示「明天」，其余显示「月-日」，后面都带时分
+function formatWhen(ms : number, nowMs : number) : string {
+	const d = new Date(ms)
+	const now = new Date(nowMs)
+	const hhmm = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+	const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+	const targetStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+	const dayDiff = Math.round((targetStart - todayStart) / 86400000)
+	if (dayDiff == 0) {
+		return `今天 ${hhmm}`
+	}
+	if (dayDiff == 1) {
+		return `明天 ${hhmm}`
+	}
+	return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${hhmm}`
+}
+
+// 剩余时间：按天 / 小时 / 分钟粗粒度展示，一分钟内统一提示「即将提醒」
+function formatRemain(ms : number) : string {
+	const sec = Math.floor(ms / 1000)
+	if (sec < 60) {
+		return '即将提醒'
+	}
+	const minutes = Math.floor(sec / 60)
+	const hours = Math.floor(minutes / 60)
+	const days = Math.floor(hours / 24)
+	if (days > 0) {
+		return `${days}天${hours % 24}小时`
+	}
+	if (hours > 0) {
+		return `${hours}小时${minutes % 60}分`
+	}
+	return `${minutes}分`
+}
+
+// 待提醒列表（响应式）
+export const noticeList = ref<NoticeItem[]>([])
+
+// 重新拉取：过滤已到点记录，按触发时间升序插入
+export function refreshNotices() {
+	const nowMs = Date.now()
+	const pending = getPendingNotifies()
+	const arr : NoticeItem[] = []
+	for (let i = 0; i < pending.length; i++) {
+		const p = pending[i]
+		if (p.triggerAtMs <= nowMs) {
+			continue
+		}
+		const item = new NoticeItem(p.key, p.title, p.content, p.triggerAtMs, nowMs)
+		// 插入排序：数据量很小（最多十几条），比整体排序更省心
+		let insertAt = arr.length
+		for (let j = 0; j < arr.length; j++) {
+			if (arr[j].triggerAtMs > item.triggerAtMs) {
+				insertAt = j
+				break
+			}
+		}
+		arr.splice(insertAt, 0, item)
+	}
+	noticeList.value = arr
+}

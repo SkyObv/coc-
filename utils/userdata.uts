@@ -1,0 +1,21 @@
+// 用户数据存储路径统一配置
+// 重要信息文件统一放在数据目录下，后续所有读写都从这里取路径，避免硬编码散落各处
+// 用法：import { DATA_DIR, getDataFilePath } from '@/utils/userdata.uts'
+
+// 去掉路径末尾的斜杠，避免拼接时出现双斜杠
+function trimEndSlash(p : string) : string {
+	if (p.length > 0 && p.charAt(p.length - 1) == '/') {
+		return p.substring(0, p.length - 1)
+	}
+	return p
+}
+
+// ★ 全项目唯一的数据目录开关 ★
+// 读取（扫描目录下的 json）和写入（同步保存）都只用这一个变量
+// 应用沙盒用户目录下的 usersave：可读写，同步保存后能立即刷新
+export const DATA_DIR : string = `${trimEndSlash(uni.env.USER_DATA_PATH)}/usersave`
+
+// 生成数据目录下某个文件的完整路径
+export function getDataFilePath(fileName : string) : string {
+	return `${DATA_DIR}/${fileName}`
+}

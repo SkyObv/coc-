@@ -1,0 +1,183 @@
+// 帮手小屋（建筑工人学徒 / 实验室助手）
+// 帮手不占建筑工人也不占实验室名额，只在被指派的项目上加速
+// 关键字段（对比「一直指派助手数据」与普通数据得出）：
+//   helpers[].lvl            → 等级，同时也是加速倍率（3 级 = 1 小时推进 3 小时）
+//   helpers[].helper_cooldown→ 冷却剩余秒数（数据导出那一刻的剩余值），缺席表示当前可用
+//   buildings/units 等记录上的 helper_recurrent = true → 一直指派（每次冷却结束自动继续）
+//   buildings/units 等记录上的 helper_timer         → 本次加速段的剩余秒数
+//   既没有 helper_recurrent 也没有 helper_timer      → 没有指派
+
+import { asArray, formatDuration } from './format.uts'
+import { DATA_HELPER_BUILDER, DATA_HELPER_LAB } from './constants.uts'
+
+export class HelperInfo {
+	dataId : number         // 124000000 / 124000001
+	name : string           // 建筑工人学徒 / 实验室助手
+	level : number          // 等级 = 加速倍率
+	speedText : string      // 加速倍率文案，如「3倍速」
+	cooldownEndTs : number  // 冷却结束的绝对时间（0 表示无冷却记录）
+	cooldownRemain : number // 冷却剩余秒数（每次刷新现算）
+	cooldownText : string   // 冷却文案：20小时54分 / 可用
+	cooldownLabel : string  // 加速中时补充展示「下次冷却 X」（其它状态为空）
+	activeEndTs : number    // 本次加速段结束的绝对时间（0 表示当前没在加速）
+	activeRemain : number   // 本次加速段剩余秒数
+	activeText : string     // 本次加速剩余文案
+	ready : boolean         // 是否可立即指派（不在加速、也不在冷却）
+	status : string         // 加速中 / 冷却中 / 可用
+	recurrent : boolean     // 是否一直指派
+	modeText : string       // 一直指派 / 指派一次 / 未指派
+	targetId : string       // 正在被协助的项目 id（空 = 没有指派）
+	timeText : string       // 页面右侧时间文案：本次剩余 / 冷却剩余 / 待指派
+
+	constructor(dataId : number, name : string, level : number, cooldownEndTs : number, activeEndTs : number, recurrent : boolean, targetId : string, nowTs : number) {
+		this.dataId = dataId
+		this.name = name
+		this.level = level
+		this.speedText = `${level}倍速`
+		this.cooldownEndTs = cooldownEndTs
+		this.cooldownRemain = 0
+		this.cooldownText = ''
+		this.cooldownLabel = ''
+		this.activeEndTs = activeEndTs
+		this.activeRemain = 0
+		this.activeText = ''
+		this.ready = false
+		this.status = ''
+		this.recurrent = recurrent
+		this.modeText = ''
+		this.targetId = targetId
+		this.timeText = ''
+		this.refresh(nowTs)
+	}
+
+	// 用当前时间重算冷却 / 加速剩余与状态：每分钟随 rebuildList 自动刷新
+	refresh(nowTs : number) {
+		this.activeRemain = this.activeEndTs > 0 ? this.activeEndTs - nowTs : 0
+		if (this.activeRemain < 0) {
+			this.activeRemain = 0
+		}
+		this.cooldownRemain = this.cooldownEndTs > 0 ? this.cooldownEndTs - nowTs : 0
+		if (this.cooldownRemain < 0) {
+			this.cooldownRemain = 0
+		}
+		this.activeText = this.activeRemain > 0 ? formatDuration(this.activeRemain) : ''
+		this.cooldownText = this.cooldownRemain > 0 ? formatDuration(this.cooldownRemain) : '可用'
+		// 状态优先级：正在加速 > 冷却中 > 可用
+		if (this.activeRemain > 0) {
+			this.status = '加速中'
+			this.timeText = `本次剩余 ${this.activeText}`
+			// 加速中额外标出这段之后的冷却，页面能看到完整的「加速 1 小时 → 冷却 X」节奏
+			this.cooldownLabel = this.cooldownEndTs > 0 ? `下次冷却 ${this.cooldownText}` : ''
+			this.ready = false
+		} else if (this.cooldownRemain > 0) {
+			this.status = '冷却中'
+			this.timeText = `冷却剩余 ${this.cooldownText}`
+			this.cooldownLabel = ''
+			this.ready = false
+		} else {
+			this.status = '可用'
+			this.timeText = this.targetId.length > 0 ? '待指派' : '空闲'
+			this.cooldownLabel = ''
+			this.ready = true
+		}
+		if (this.recurrent) {
+			this.modeText = '一直指派'
+		} else if (this.targetId.length > 0) {
+			this.modeText = '指派一次'
+		} else {
+			this.modeText = '未指派'
+		}
+	}
+}
+
+// 帮手当前协助的目标：从带 helper 标记的记录里找出来
+// helper_recurrent = 一直指派；helper_timer = 本次加速段剩余秒数
+class HelperTarget {
+	id : string
+	recurrent : boolean
+	activeEndTs : number
+	constructor(id : string, recurrent : boolean, activeEndTs : number) {
+		this.id = id
+		this.recurrent = recurrent
+		this.activeEndTs = activeEndTs
+	}
+}
+
+// 扫描一张表，找到第一条带帮手标记的记录；没有则返回 null
+function scanHelperTarget(arr : any[], ts : number) : HelperTarget | null {
+	for (let i = 0; i < arr.length; i++) {
+		const r = arr[i] as any
+		const recurrent = r.helper_recurrent == true
+		const timer = r.helper_timer as number
+		const hasTimer = timer != null && timer > 0
+		if (!recurrent && !hasTimer) {
+			continue
+		}
+		const activeEndTs = hasTimer ? ts + timer : 0
+		return new HelperTarget(`${r.data}`, recurrent, activeEndTs)
+	}
+	return null
+}
+
+// 依次在多张表里找：前一张找到就用前一张的结果
+function pickHelperTarget(first : HelperTarget | null, second : HelperTarget | null) : HelperTarget | null {
+	return first != null ? first : second
+}
+
+// 从 helpers 表取出某个帮手等级（0 表示没有该帮手）
+export function helperLevelOf(helpers : any[], dataId : number) : number {
+	for (let i = 0; i < helpers.length; i++) {
+		const h = helpers[i] as any
+		if (h.data == dataId && h.lvl != null) {
+			return h.lvl as number
+		}
+	}
+	return 0
+}
+
+// 从 helpers 表取出某个帮手的冷却时长（秒）：helper_cooldown 就是每段协助结束后的冷却
+// 一直指派时这段冷却结束会自动开始下一段，外推最终完成时间时要用到它
+export function helperCooldownOf(helpers : any[], dataId : number) : number {
+	for (let i = 0; i < helpers.length; i++) {
+		const h = helpers[i] as any
+		if (h.data == dataId) {
+			const cd = h.helper_cooldown as number
+			return cd != null && cd > 0 ? cd : 0
+		}
+	}
+	return 0
+}
+
+// 构建帮手列表：只保留建筑工人学徒与实验室助手两个，另外两个暂不处理
+// 建筑工人学徒协助 buildings / heroes，实验室助手协助 units / siege_machines / spells
+export function collectHelpers(obj : any, ts : number, nowTs : number, buildings : any[], heroes : any[], units : any[], siegeMachines : any[], spells : any[]) : HelperInfo[] {
+	const list : HelperInfo[] = []
+	const raw = asArray(obj.helpers)
+	// 两个帮手各自的目标：带 helper_recurrent / helper_timer 的那条记录
+	const builderTarget = pickHelperTarget(scanHelperTarget(buildings, ts), scanHelperTarget(heroes, ts))
+	const labTarget = pickHelperTarget(scanHelperTarget(units, ts), pickHelperTarget(scanHelperTarget(siegeMachines, ts), scanHelperTarget(spells, ts)))
+	for (let i = 0; i < raw.length; i++) {
+		const h = raw[i] as any
+		const dataId = h.data as number
+		let name = ''
+		let target : HelperTarget | null = null
+		if (dataId == DATA_HELPER_BUILDER) {
+			name = '建筑工人学徒'
+			target = builderTarget
+		} else if (dataId == DATA_HELPER_LAB) {
+			name = '实验室助手'
+			target = labTarget
+		} else {
+			continue
+		}
+		const level = h.lvl != null ? h.lvl as number : 0
+		// helper_cooldown 是导出时刻的冷却剩余秒数，转成绝对结束时间才能随时间递减
+		const cooldown = h.helper_cooldown as number
+		const cooldownEndTs = (cooldown != null && cooldown > 0) ? ts + cooldown : 0
+		const recurrent = target != null && target.recurrent
+		const activeEndTs = target != null ? target.activeEndTs : 0
+		const targetId = target != null ? target.id : ''
+		list.push(new HelperInfo(dataId, name, level, cooldownEndTs, activeEndTs, recurrent, targetId, nowTs))
+	}
+	return list
+}

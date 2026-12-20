@@ -1,0 +1,35 @@
+<template>
+	<!--
+		页面通用容器（固定样式，无组件参数）
+		- 宽度：屏幕宽度减去左右外边距，不随内容撑宽
+		- 高度：由内容自动撑高
+	-->
+	<view class="page-container">
+		<slot></slot>
+	</view>
+</template>
+
+<script setup lang="uts">
+	// 纯展示容器，无需逻辑
+</script>
+
+<style>
+	.page-container {
+		/* 纵向排列，高度由子内容决定 */
+		flex-direction: column;
+		/* 外边距：左右 16，底部 16，多个容器纵向排列时自动产生间距 */
+		margin-top: 0px;
+		margin-bottom: 16px;
+		margin-left: 16px;
+		margin-right: 16px;
+		/* 内边距：边框到内容的距离 */
+		padding-top: 16px;
+		padding-bottom: 16px;
+		padding-left: 16px;
+		padding-right: 16px;
+		/* 毛玻璃质感：半透明背景 + 圆角 + 柔和阴影（无边框） */
+		background-color: rgba(255, 255, 255, 0.72);
+		border-radius: 16px;
+		box-shadow: 0 8px 24px rgba(31, 38, 135, 0.12);
+	}
+</style>

@@ -1,0 +1,81 @@
+// 家乡（玩家）数据对象
+// 只保存玩家身份信息，并把三块业务（建筑工人 / 实验室 / 宠物）组合进来
+// 以后要改某一块的规则，只动对应的类即可，互不影响
+
+import { BuilderInfo, readTownHallLevel } from './builder-info.uts'
+import { LabInfo } from './lab-info.uts'
+import { PetInfo } from './pet-info.uts'
+import { HelperInfo, collectHelpers, helperCooldownOf, helperLevelOf } from './helper-info.uts'
+import { applyMagicBoostsTo } from './magic-boost.uts'
+import { DATA_HELPER_BUILDER, DATA_HELPER_LAB } from './constants.uts'
+import { asArray, formatTime } from './format.uts'
+
+export class HomeDate {
+	id : string            // 玩家标签，即 JSON 中的 tag，如 #QYPLRQL89（唯一 id）
+	fileName : string      // 该数据对应的磁盘文件名（如 textdate.json），删除文件时必须用它
+	name : string | null   // 名字，可空，留给后续手动编辑
+	updatetime : string    // 更新时间（可读格式，由 timestamp 转换）
+	townHallLevel : number // 大本营等级（本数），0 表示数据里没有大本营记录
+	builder : BuilderInfo  // 建筑工人
+	lab : LabInfo          // 实验室
+	pet : PetInfo          // 宠物屋
+	helpers : HelperInfo[] // 帮手小屋：建筑工人学徒 + 实验室助手
+	helperReady : number   // 当前可立即指派的帮手数量，折叠态用它显示「可用 n/2」
+
+	constructor(id : string, fileName : string, updatetime : string, townHallLevel : number, builder : BuilderInfo, lab : LabInfo, pet : PetInfo, helpers : HelperInfo[], name : string | null = null) {
+		this.id = id
+		this.fileName = fileName
+		this.name = name
+		this.updatetime = updatetime
+		this.townHallLevel = townHallLevel
+		this.builder = builder
+		this.lab = lab
+		this.pet = pet
+		this.helpers = helpers
+		let ready = 0
+		for (let i = 0; i < helpers.length; i++) {
+			if (helpers[i].ready) {
+				ready += 1
+			}
+		}
+		this.helperReady = ready
+	}
+}
+
+// 由一份解析好的 json 构建 HomeDate：三块业务各自交给对应的类计算，互不干扰
+export function buildHomeDate(obj : any, nowTs : number) : HomeDate {
+	const tag = obj.tag as string
+	// 文件名随解析结果一起保存，删除卡片时按真实文件名删除（文件名未必等于 tag）
+	const fileName = obj.__fileName != null ? obj.__fileName as string : ''
+	const ts = obj.timestamp as number
+	const buildings = asArray(obj.buildings)
+	const heroes = asArray(obj.heroes)
+	// 实验室相关三张表：部队、攻城机器、法术（宠物在宠物屋升级，不在此列）
+	const units = asArray(obj.units)
+	const siegeMachines = asArray(obj.siege_machines)
+	const spells = asArray(obj.spells)
+	// 宠物数据：宠物在宠物屋升级，与实验室、建筑工人都互不影响
+	const pets = asArray(obj.pets)
+	// 帮手小屋：先解析帮手，取出两个帮手的等级与冷却，再交给建筑工人 / 实验室用于加速推算
+	const helpers = collectHelpers(obj, ts, nowTs, buildings, heroes, units, siegeMachines, spells)
+	const rawHelpers = asArray(obj.helpers)
+	const builderHelperLevel = helperLevelOf(rawHelpers, DATA_HELPER_BUILDER)
+	const labHelperLevel = helperLevelOf(rawHelpers, DATA_HELPER_LAB)
+	const builderHelperCooldown = helperCooldownOf(rawHelpers, DATA_HELPER_BUILDER)
+	const labHelperCooldown = helperCooldownOf(rawHelpers, DATA_HELPER_LAB)
+	const builder = new BuilderInfo(buildings, heroes, ts, nowTs, builderHelperLevel, builderHelperCooldown)
+	const lab = new LabInfo(units, siegeMachines, spells, ts, nowTs, labHelperLevel, labHelperCooldown)
+	const pet = new PetInfo(pets, ts, nowTs)
+	// 魔法物品增益（研究药水 / 研究浓汤等）：按 static/magic-boosts.json 的规则套到对应目标
+	applyMagicBoostsTo(builder.list, lab.list, pet.list, obj.boosts, ts, nowTs)
+	return new HomeDate(
+		tag,
+		fileName,
+		formatTime(ts),
+		readTownHallLevel(buildings),
+		builder,
+		lab,
+		pet,
+		helpers
+	)
+}

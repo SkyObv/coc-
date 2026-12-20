@@ -1,0 +1,531 @@
+import Build from 'android.os.Build';
+import Context from 'android.content.Context';
+import Intent from 'android.content.Intent';
+import BroadcastReceiver from 'android.content.BroadcastReceiver';
+import AlarmManager from 'android.app.AlarmManager';
+import NotificationManager from 'android.app.NotificationManager';
+import NotificationChannel from 'android.app.NotificationChannel';
+import NotificationCompat from 'androidx.core.app.NotificationCompat';
+import NotificationManagerCompat from 'androidx.core.app.NotificationManagerCompat';
+import PendingIntent from 'android.app.PendingIntent';
+import Settings from 'android.provider.Settings';
+import Uri from 'android.net.Uri';
+import RingtoneManager from 'android.media.RingtoneManager';
+import PowerManager from 'android.os.PowerManager';
+import Log from 'android.util.Log';
+import {
+  NotifyOptions,
+  NotifyPendingItem,
+  ScheduleNotify,
+  CancelNotify,
+  CancelAllNotify,
+  RearmAll,
+  GetPendingNotifies,
+  AreNotificationsEnabled,
+  CanScheduleExactAlarms,
+  RequestNotifyPermission,
+  OpenNotificationSettings,
+  OpenExactAlarmSettings,
+  IsIgnoringBatteryOptimizations,
+  RequestIgnoreBatteryOptimizations,
+  OpenAutoStartSettings,
+  AlarmMode,
+  SetAlarmMode,
+  GetAlarmMode
+} from '../interface.uts';
+
+const RECEIVER_CLASS : string = 'uts.sdk.modules.cocNotify.AlarmReceiver'
+const ACTION_FIRE : string = 'coc.notify.FIRE'
+const ACTION_BOOT : string = 'android.intent.action.BOOT_COMPLETED'
+const ACTION_PACKAGE_REPLACED : string = 'android.intent.action.MY_PACKAGE_REPLACED'
+const SP_NAME : string = 'coc_notify_store'
+const KEY_INDEX : string = 'keys'
+const SEP : string = '\n'
+const CHANNEL_ID : string = 'coc_upgrade_notify'
+const CHANNEL_NAME : string = '升级完成提醒'
+const DEFAULT_TITLE : string = '升级完成提醒'
+const DEFAULT_CONTENT : string = '升级已完成，上线看看吧'
+const META_KEY : string = 'key'
+const TAG : string = 'CocNotify'
+const KEY_ALARM_MODE : string = 'alarm_mode'
+const MODE_EXACT : string = 'exact'
+const MODE_ALARM_CLOCK : string = 'alarmClock'
+
+// 各厂商「自启动 / 后台自启动」管理页的组件名，按 ROM 逐个尝试
+// 每项为 [包名, Activity 类名]，同一厂商可能有多个版本，全部列出以兼容不同系统版本
+const AUTOSTART_TARGETS : Array<Array<string>> = [
+  ['com.miui.securitycenter', 'com.miui.permcenter.autostart.AutoStartManagementActivity'],
+  ['com.miui.securitycenter', 'com.miui.powercenter.PowerSettings'],
+  ['com.huawei.systemmanager', 'com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity'],
+  ['com.huawei.systemmanager', 'com.huawei.systemmanager.appcontrol.activity.StartupAppControlActivity'],
+  ['com.huawei.systemmanager', 'com.huawei.systemmanager.optimize.process.ProtectActivity'],
+  ['com.hihonor.systemmanager', 'com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity'],
+  ['com.hihonor.systemmanager', 'com.hihonor.systemmanager.optimize.process.ProtectActivity'],
+  ['com.coloros.safecenter', 'com.coloros.safecenter.permission.startup.StartupAppListActivity'],
+  ['com.coloros.safecenter', 'com.coloros.safecenter.startupapp.StartupAppListActivity'],
+  ['com.oppo.safe', 'com.oppo.safe.permission.startup.StartupAppListActivity'],
+  ['com.coloros.oppoguardelf', 'com.coloros.powermanager.fuelgaue.PowerUsageModelActivity'],
+  ['com.vivo.permissionmanager', 'com.vivo.permissionmanager.activity.BgStartUpManagerActivity'],
+  ['com.iqoo.secure', 'com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity'],
+  ['com.iqoo.secure', 'com.iqoo.secure.ui.phoneoptimize.BgStartUpManager'],
+  ['com.samsung.android.lool', 'com.samsung.android.sm.ui.battery.BatteryActivity'],
+  ['com.samsung.android.sm_cn', 'com.samsung.android.sm.ui.battery.BatteryActivity'],
+  ['com.meizu.safe', 'com.meizu.safe.permission.SmartBGActivity'],
+  ['com.meizu.safe', 'com.meizu.safe.security.SHOW_APPSEC']
+]
+
+function spKey(key : string) : string {
+  return `${META_KEY}_${key}`
+}
+
+function nowMs() : number {
+  return Date.now()
+}
+
+function readKeys(context : Context) : Array<string> {
+  const raw = context.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE).getString(KEY_INDEX, '') ?? ''
+  const out : Array<string> = []
+  if (raw.length == 0) {
+    return out
+  }
+  const parts = raw.split(SEP)
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i].length > 0) {
+      out.push(parts[i])
+    }
+  }
+  return out
+}
+
+function writeKeys(context : Context, keys : Array<string>) {
+  let raw = ''
+  for (let i = 0; i < keys.length; i++) {
+    if (i > 0) {
+      raw += SEP
+    }
+    raw += keys[i]
+  }
+  context.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE).edit().putString(KEY_INDEX, raw).apply()
+}
+
+function hasKey(keys : Array<string>, key : string) : boolean {
+  for (let i = 0; i < keys.length; i++) {
+    if (keys[i] == key) {
+      return true
+    }
+  }
+  return false
+}
+
+function dropKey(context : Context, key : string) {
+  const keys = readKeys(context)
+  const next : Array<string> = []
+  for (let i = 0; i < keys.length; i++) {
+    if (keys[i] != key) {
+      next.push(keys[i])
+    }
+  }
+  writeKeys(context, next)
+}
+
+function removePending(context : Context, key : string) {
+  dropKey(context, key)
+  const editor = context.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE).edit()
+  editor.remove(spKey(key))
+  editor.remove(`${spKey(key)}_t`)
+  editor.remove(`${spKey(key)}_c`)
+  editor.apply()
+}
+
+function readPendingTime(context : Context, key : string) : number {
+  const v = context.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE).getString(`${spKey(key)}_t`, '') ?? ''
+  if (v.length == 0) {
+    return 0
+  }
+  return parseInt(v)
+}
+
+function readPendingText(context : Context, key : string) : string {
+  return context.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE).getString(spKey(key), '') ?? ''
+}
+
+function readPendingTitle(context : Context, key : string) : string {
+  return context.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE).getString(`${spKey(key)}_c`, '') ?? ''
+}
+
+function writePending(context : Context, options : NotifyOptions) {
+  const editor = context.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE).edit()
+  editor.putString(`${spKey(options.key)}_t`, `${options.triggerAtMs}`)
+  editor.putString(spKey(options.key), options.content)
+  editor.putString(`${spKey(options.key)}_c`, options.title)
+  editor.apply()
+}
+
+// 闹钟登记方式：默认普通精确闹钟（不占用状态栏闹钟图标）
+function readAlarmMode(context : Context) : string {
+  const v = context.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE).getString(KEY_ALARM_MODE, '') ?? ''
+  return v == MODE_ALARM_CLOCK ? MODE_ALARM_CLOCK : MODE_EXACT
+}
+
+function keyToRequestCode(key : string) : number {
+  let h = 0
+  for (let i = 0; i < key.length; i++) {
+    // charCodeAt 在 UTS 里返回可空的 Number，必须显式兜底成非空值再参与运算
+    const code = key.charCodeAt(i) ?? 0
+    h = (h * 31 + code) % 2147483647
+  }
+  if (h == 0) {
+    h = 1
+  }
+  return h
+}
+
+function fireIntent(context : Context, key : string) : Intent {
+  const intent = new Intent()
+  intent.setClassName(context.getPackageName(), RECEIVER_CLASS)
+  intent.setAction(ACTION_FIRE)
+  intent.putExtra(META_KEY, key)
+  return intent
+}
+
+function createFireIntent(context : Context, key : string) : PendingIntent {
+  let flags = PendingIntent.FLAG_UPDATE_CURRENT
+  if (Build.VERSION.SDK_INT >= 23) {
+    flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+  }
+  return PendingIntent.getBroadcast(context, keyToRequestCode(key).toInt(), fireIntent(context, key), flags)
+}
+
+function findFireIntent(context : Context, key : string) : PendingIntent | null {
+  let flags = PendingIntent.FLAG_NO_CREATE
+  if (Build.VERSION.SDK_INT >= 23) {
+    flags = PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE
+  }
+  return PendingIntent.getBroadcast(context, keyToRequestCode(key).toInt(), fireIntent(context, key), flags)
+}
+
+// setAlarmClock 需要一个「点击状态栏闹钟图标时」使用的 PendingIntent
+function createShowIntent(context : Context, key : string) : PendingIntent | null {
+  const launchIntent = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName())
+  if (launchIntent == null) {
+    return null
+  }
+  let flags = PendingIntent.FLAG_UPDATE_CURRENT
+  if (Build.VERSION.SDK_INT >= 23) {
+    flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+  }
+  return PendingIntent.getActivity(context, keyToRequestCode(key).toInt(), launchIntent, flags)
+}
+
+function armAlarm(context : Context, key : string, triggerAtMs : number) : boolean {
+  const am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+  const pi = createFireIntent(context, key)
+  const at = triggerAtMs.toLong()
+  if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) {
+    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+    return false
+  }
+  if (readAlarmMode(context) == MODE_ALARM_CLOCK) {
+    // 系统级闹钟：Doze 与多数 ROM 的「清理应用时撤销闹钟」策略下都不会被延后或清除，
+    // 代价是状态栏会显示闹钟图标，且系统只展示最近一条
+    const showIntent = createShowIntent(context, key)
+    am.setAlarmClock(new AlarmManager.AlarmClockInfo(at, showIntent), pi)
+    return true
+  }
+  // 普通精确闹钟：不占用状态栏图标，依赖精确闹钟权限与后台存活
+  if (Build.VERSION.SDK_INT >= 23) {
+    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+  } else {
+    am.setExact(AlarmManager.RTC_WAKEUP, at, pi)
+  }
+  return true
+}
+
+function disarmAlarm(context : Context, key : string) {
+  const pi = findFireIntent(context, key)
+  if (pi != null) {
+    pi.cancel()
+  }
+}
+
+function ensureChannel(context : Context) {
+  if (Build.VERSION.SDK_INT < 26) {
+    return
+  }
+  const nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+  if (nm.getNotificationChannel(CHANNEL_ID) != null) {
+    return
+  }
+  const channel = new NotificationChannel(CHANNEL_ID, CHANNEL_NAME, NotificationManager.IMPORTANCE_HIGH)
+  channel.enableVibration(true)
+  channel.enableLights(true)
+  channel.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION), null)
+  nm.createNotificationChannel(channel)
+}
+
+function showNotification(context : Context, notifyId : number, title : string, content : string) {
+  ensureChannel(context)
+  const nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+  const launchIntent = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName())!
+  let flags = PendingIntent.FLAG_UPDATE_CURRENT
+  if (Build.VERSION.SDK_INT >= 23) {
+    flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+  }
+  const pi = PendingIntent.getActivity(context, notifyId.toInt(), launchIntent, flags)
+  const builder = new NotificationCompat.Builder(context, CHANNEL_ID)
+  builder.setContentTitle(title)
+  builder.setContentText(content)
+  builder.setSmallIcon(context.getApplicationInfo().icon)
+  builder.setPriority(NotificationCompat.PRIORITY_HIGH)
+  builder.setDefaults(NotificationCompat.DEFAULT_ALL)
+  builder.setAutoCancel(true)
+  builder.setContentIntent(pi)
+  nm.notify(notifyId.toInt(), builder.build())
+}
+
+function rearmStored(context : Context) {
+  const keys = readKeys(context)
+  const keep : Array<string> = []
+  const t = nowMs()
+  for (let i = 0; i < keys.length; i++) {
+    const at = readPendingTime(context, keys[i])
+    if (at <= t) {
+      disarmAlarm(context, keys[i])
+      removePending(context, keys[i])
+      continue
+    }
+    armAlarm(context, keys[i], at)
+    keep.push(keys[i])
+  }
+  if (keep.length != keys.length) {
+    writeKeys(context, keep)
+  }
+}
+
+/**
+ * 系统闹钟触发 / 开机 / 应用更新 的统一入口。
+ * 该类名被 AndroidManifest.xml 静态注册，系统在应用进程未启动时也会拉起本类。
+ */
+export class AlarmReceiver extends BroadcastReceiver {
+  constructor() {
+    super()
+  }
+
+  override onReceive(context : Context, intent : Intent) {
+    // 应用被系统冷启动时，本方法运行在没有任何 uni-app 运行时的裸进程里。
+    // 任何异常都会让这次提醒彻底丢失（系统不会重试），因此整体兜底并记录到 logcat。
+    try {
+      const action = intent.getAction() ?? ''
+      if (action == ACTION_BOOT || action == ACTION_PACKAGE_REPLACED) {
+        rearmStored(context)
+        return
+      }
+      const key = intent.getStringExtra(META_KEY) ?? ''
+      if (key.length == 0) {
+        return
+      }
+      const title = readPendingTitle(context, key)
+      const content = readPendingText(context, key)
+      showNotification(context, keyToRequestCode(key), title.length > 0 ? title : DEFAULT_TITLE,
+        content.length > 0 ? content : DEFAULT_CONTENT)
+      removePending(context, key)
+    } catch (e : Exception) {
+      Log.e(TAG, `onReceive failed: ${e.message}`)
+    }
+  }
+}
+
+export const scheduleNotify : ScheduleNotify = function (options : NotifyOptions) : string {
+  const context = UTSAndroid.getAppContext()!
+  if (options.triggerAtMs <= nowMs()) {
+    return 'none'
+  }
+  writePending(context, options)
+  const keys = readKeys(context)
+  if (!hasKey(keys, options.key)) {
+    keys.push(options.key)
+    writeKeys(context, keys)
+  }
+  const exact = armAlarm(context, options.key, options.triggerAtMs)
+  return exact ? 'exact' : 'inexact'
+}
+
+export const cancelNotify : CancelNotify = function (key : string) {
+  const context = UTSAndroid.getAppContext()!
+  disarmAlarm(context, key)
+  removePending(context, key)
+}
+
+export const cancelAllNotify : CancelAllNotify = function () {
+  const context = UTSAndroid.getAppContext()!
+  const keys = readKeys(context)
+  for (let i = 0; i < keys.length; i++) {
+    disarmAlarm(context, keys[i])
+    removePending(context, keys[i])
+  }
+  writeKeys(context, [])
+}
+
+export const rearmAll : RearmAll = function () {
+  const context = UTSAndroid.getAppContext()!
+  rearmStored(context)
+}
+
+export const getPendingNotifies : GetPendingNotifies = function () : Array<NotifyPendingItem> {
+  const context = UTSAndroid.getAppContext()!
+  const out : Array<NotifyPendingItem> = []
+  const keys = readKeys(context)
+  const keep : Array<string> = []
+  const t = nowMs()
+  for (let i = 0; i < keys.length; i++) {
+    const at = readPendingTime(context, keys[i])
+    if (at <= t) {
+      disarmAlarm(context, keys[i])
+      removePending(context, keys[i])
+      continue
+    }
+    const item : NotifyPendingItem = {
+      key: keys[i],
+      triggerAtMs: at,
+      title: readPendingTitle(context, keys[i]),
+      content: readPendingText(context, keys[i])
+    }
+    out.push(item)
+    keep.push(keys[i])
+  }
+  if (keep.length != keys.length) {
+    writeKeys(context, keep)
+  }
+  return out
+}
+
+export const areNotificationsEnabled : AreNotificationsEnabled = function () : boolean {
+  const context = UTSAndroid.getAppContext()!
+  return NotificationManagerCompat.from(context).areNotificationsEnabled()
+}
+
+export const canScheduleExactAlarms : CanScheduleExactAlarms = function () : boolean {
+  if (Build.VERSION.SDK_INT < 31) {
+    return true
+  }
+  const context = UTSAndroid.getAppContext()!
+  const am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+  return am.canScheduleExactAlarms()
+}
+
+export const requestNotifyPermission : RequestNotifyPermission = function (callback : (granted : boolean) => void) {
+  if (Build.VERSION.SDK_INT < 33) {
+    callback(areNotificationsEnabled())
+    return
+  }
+  const activity = UTSAndroid.getUniActivity()
+  if (activity == null) {
+    callback(areNotificationsEnabled())
+    return
+  }
+  UTSAndroid.requestSystemPermission(activity!, ['android.permission.POST_NOTIFICATIONS'], (allRight : boolean, grantedList : Array<string>) => {
+    callback(allRight)
+  }, (doNotAskAgain : boolean, grantedList : Array<string>) => {
+    callback(false)
+  })
+}
+
+export const openNotificationSettings : OpenNotificationSettings = function () {
+  const context = UTSAndroid.getAppContext()!
+  try {
+    const intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+    intent.putExtra(Settings.EXTRA_APP_PACKAGE, context.getPackageName())
+    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    context.startActivity(intent)
+  } catch (e : Exception) {
+    e.printStackTrace()
+  }
+}
+
+export const openExactAlarmSettings : OpenExactAlarmSettings = function () {
+  if (Build.VERSION.SDK_INT < 31) {
+    return
+  }
+  const context = UTSAndroid.getAppContext()!
+  try {
+    const intent = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
+    intent.setData(Uri.parse(`package:${context.getPackageName()}`))
+    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    context.startActivity(intent)
+  } catch (e : Exception) {
+    e.printStackTrace()
+  }
+}
+
+export const isIgnoringBatteryOptimizations : IsIgnoringBatteryOptimizations = function () : boolean {
+  if (Build.VERSION.SDK_INT < 23) {
+    return true
+  }
+  const context = UTSAndroid.getAppContext()!
+  const pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+  return pm.isIgnoringBatteryOptimizations(context.getPackageName())
+}
+
+export const requestIgnoreBatteryOptimizations : RequestIgnoreBatteryOptimizations = function () {
+  if (Build.VERSION.SDK_INT < 23) {
+    return
+  }
+  const context = UTSAndroid.getAppContext()!
+  try {
+    // 已加入白名单就跳到电池优化列表，避免反复弹同一个授权框
+    const target = isIgnoringBatteryOptimizations()
+      ? Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS
+      : Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
+    const intent = new Intent(target)
+    if (target == Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS) {
+      intent.setData(Uri.parse(`package:${context.getPackageName()}`))
+    }
+    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    context.startActivity(intent)
+  } catch (e : Exception) {
+    e.printStackTrace()
+  }
+}
+
+export const setAlarmMode : SetAlarmMode = function (mode : AlarmMode) {
+  const context = UTSAndroid.getAppContext()!
+  const value = mode == 'alarmClock' ? MODE_ALARM_CLOCK : MODE_EXACT
+  context.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE).edit().putString(KEY_ALARM_MODE, value).apply()
+}
+
+export const getAlarmMode : GetAlarmMode = function () : AlarmMode {
+  const context = UTSAndroid.getAppContext()!
+  return readAlarmMode(context) == MODE_ALARM_CLOCK ? 'alarmClock' : 'exact'
+}
+
+export const openAutoStartSettings : OpenAutoStartSettings = function () : boolean {
+  const context = UTSAndroid.getAppContext()!
+  const pm = context.getPackageManager()
+  for (let i = 0; i < AUTOSTART_TARGETS.length; i++) {
+    const target = AUTOSTART_TARGETS[i]
+    const intent = new Intent()
+    intent.setClassName(target[0], target[1])
+    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    // 组件在本机不存在时 resolveActivity 返回 null，直接跳过，避免无谓的异常开销
+    if (pm.resolveActivity(intent, 0) == null) {
+      continue
+    }
+    try {
+      context.startActivity(intent)
+      return true
+    } catch (e : Exception) {
+      // 部分 ROM 的组件存在但禁止被外部调起，继续尝试下一个候选页
+      Log.d(TAG, `autostart target failed: ${target[1]}`)
+    }
+  }
+  // 没有识别到厂商自启动页：兜底打开应用信息页，部分 ROM 的自启动入口就在这一页里
+  try {
+    const intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+    intent.setData(Uri.parse(`package:${context.getPackageName()}`))
+    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    context.startActivity(intent)
+  } catch (e : Exception) {
+    e.printStackTrace()
+  }
+  return false
+}

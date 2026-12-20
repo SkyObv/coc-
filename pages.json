@@ -1,0 +1,31 @@
+{
+	// 页面路由表：所有页面路径都必须在这里注册，否则无法跳转/显示
+	// 数组中第一项是应用启动页（默认打开的第一个页面）
+	"pages": [
+		{
+			"path": "pages/index/index",                         // 页面文件路径（相对项目根目录，不带 .uvue 后缀）
+			// 当前页面自己的窗口样式，会覆盖下面 globalStyle 中的同名配置
+			"style": {
+				"navigationBarTitleText": "uni-app x",           // 原生导航栏标题文字（页面顶部那条栏里显示的字）
+				// 导航栏显示模式：custom 表示不使用原生导航栏，页面全屏渲染
+				// 去掉这一行则恢复默认的原生标题栏（顶部白条 + 标题文字）
+				"navigationStyle": "custom"
+			}
+		}
+	],
+	// 全局默认窗口样式：所有页面继承，可被各页面 style 覆盖
+	"globalStyle": {
+		// 原生导航栏前景色（标题和状态栏图标），可选 black / white
+		"navigationBarTextStyle": "black",
+		// 全局默认导航栏标题文字
+		"navigationBarTitleText": "uni-app x",
+		// 导航栏背景色（顶部那条栏的颜色）
+		"navigationBarBackgroundColor": "#F8F8F8",
+		// 页面窗口背景色（下拉刷新露出的区域）
+		"backgroundColor": "#F8F8F8",
+		// 页面容器背景色：页面创建/转场时最先绘制的一层，避免切换页面时闪黑
+		"backgroundColorContent": "#F8F8F8"
+	},
+	// uni-id 用户体系的页面路由配置，未使用 uni-id 时留空对象即可
+	"uniIdRouter": {}
+}

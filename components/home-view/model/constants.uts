@@ -1,0 +1,28 @@
+// COC 导出 JSON 中的常量定义
+// 集中放这里，避免同一批魔法数字散落在各个业务文件里
+
+// 主世界建筑工人相关：建筑的 data 常量（来源：ClashClock 官方游戏数据）
+// 1000015 = 建筑工人小屋（Builder's Hut，家乡最多 5 个，每个提供 1 个工人）
+// 1000064 = B.O.B 小屋（BOBs Hut，家乡存在即额外提供 1 个工人，即第 6 个工人）
+// 1000001 = 大本营（Town Hall）：其 lvl 就是玩家所在的「本数」（12 级 = 12 本）
+export const DATA_BUILDER_HUT : number = 1000015
+export const DATA_BOB_HUT : number = 1000064
+export const DATA_TOWN_HALL : number = 1000001
+
+// 帮手小屋（helpers 表）的 data 常量：
+// 124000000 = 建筑工人学徒，协助建筑 / 英雄升级（受 buildings、heroes 上的 helper 标记控制）
+// 124000001 = 实验室助手，协助实验室研究（受 units、siege_machines、spells 上的 helper 标记控制）
+// 124000002 / 124000003 当前版本用不到，解析时直接跳过
+export const DATA_HELPER_BUILDER : number = 124000000
+export const DATA_HELPER_LAB : number = 124000001
+
+// 帮手每次协助的固定时长：1 小时（3600 秒），等级 N 表示这 1 小时推进 N 小时的工作量
+// 依据：一直指派数据里 helper_timer = 3589，正好是 3600 秒这一个协助段的剩余
+export const HELPER_SEGMENT_SEC : number = 3600
+// 外推循环的段数上限：只是防止异常数据（如剩余时间被写成天文数字）把 while 拖死
+export const HELPER_MAX_CYCLES : number = 5000
+
+// 实验室 / 宠物屋的升级位固定各 1 个：
+// 实验室同时只能研究一项（多个实验室共享一个研究队列），宠物屋一次只能升一只宠物
+export const LAB_SLOT_TOTAL : number = 1
+export const PET_SLOT_TOTAL : number = 1

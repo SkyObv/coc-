@@ -1,0 +1,76 @@
+<template>
+	<!--
+		单页面外壳：导航栏 + 底部栏只渲染一次
+		三个 tab 的内容用 v-show 切换，不做页面跳转 → 无转场、无闪屏
+		v-show 让三个组件保持挂载，各自的滚动位置 / 状态会被保留
+	-->
+	<view class="page">
+		<!-- 顶部导航栏：占据流式高度 -->
+		<nav-bar></nav-bar>
+
+		<!-- tab 内容区：三个组件同时挂载，按 currentTab 显隐；滚动事件上报给外壳 -->
+		<home-view v-show="currentTab == 'home'" :visible="tabBarVisible" @scroll="onScroll"></home-view>
+		<notice-view v-show="currentTab == 'notice'" :visible="currentTab == 'notice'" @scroll="onScroll"></notice-view>
+		<settings-view v-show="currentTab == 'settings'" :visible="currentTab == 'settings'" @scroll="onScroll"></settings-view>
+
+		<!-- 底部导航栏：点击切换 currentTab；滚动时淡出+上滑隐藏，静止后恢复 -->
+		<tab-bar :visible="tabBarVisible" :active="currentTab" @change="onTabChange"></tab-bar>
+	</view>
+</template>
+
+<script setup lang="uts">
+	import { ref } from 'vue'
+	import { notifyEnabled, notifyAllowed, askNotifyPermission, resyncAlarms } from '@/utils/notify.uts'
+	import { refreshNotices } from '@/components/notice-view/notice.uts'
+
+	// 当前选中的 tab：home / notice / settings
+	const currentTab = ref('home')
+	// 底部栏是否显示：滚动时隐藏，静止后显示
+	const tabBarVisible = ref(true)
+	// 滚动停止检测计时器
+	let hideTimer = 0
+
+	// 底部栏点击：只切换显示的内容组件
+	const onTabChange = (key: string) => {
+		currentTab.value = key
+	}
+
+	// 内容区滚动：立即隐藏底部栏；停止滚动一小段时间后再显示
+	const onScroll = () => {
+		tabBarVisible.value = false
+		if (hideTimer != 0) {
+			clearTimeout(hideTimer)
+		}
+		hideTimer = setTimeout(() => {
+			tabBarVisible.value = true
+			hideTimer = 0
+		}, 200)
+	}
+
+	// 首屏挂载后补一次通知权限申请：提醒默认开启，但 Android 13+ 没有动态授权就弹不出通知
+	onMounted(() => {
+		if (notifyEnabled.value && !notifyAllowed()) {
+			askNotifyPermission((granted : boolean) => {
+				console.log(`通知权限申请结果：${granted}`)
+			})
+		}
+	})
+
+	// 每次回到前台都重排一次：
+	// 1. 用户在系统设置里改完权限（精确闹钟 / 电池优化 / 自启动）回来即可直接生效，无需手动点「重新编排」
+	// 2. 应用在后台被 ROM 清掉闹钟时，记账记录还在，这里按记录重新登记补回来
+	onShow(() => {
+		resyncAlarms()
+		refreshNotices()
+	})
+</script>
+
+<style>
+	.page {
+		flex: 1;
+		flex-direction: column;
+		/* 浅色渐变背景：让半透明胶囊 / 卡片能透出底下色彩，毛玻璃通透感才显现 */
+		background-color: #EEF3FB;
+		background-image: linear-gradient(to bottom right, #EAF1FB, #F3EAFB);
+	}
+</style>
