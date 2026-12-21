@@ -91,7 +91,8 @@ function buildKey(playerTag : string, kind : string, up : UpgradeItem) : string 
   return `${playerTag}|${kind}|${up.category}|${up.id}|${up.effectiveFinishTs}`
 }
 
-function appendDesired(list : NotifyPendingItem[], playerTag : string, kind : string, ups : UpgradeItem[], nowMs : number) {
+// playerTag 用于生成 key（稳定身份，改名不影响闹钟）；playerName 只用于显示文案
+function appendDesired(list : NotifyPendingItem[], playerTag : string, playerName : string, kind : string, ups : UpgradeItem[], nowMs : number) {
   for (let i = 0; i < ups.length; i++) {
     const up = ups[i]
     // 已完成的项目不再提醒
@@ -102,13 +103,15 @@ function appendDesired(list : NotifyPendingItem[], playerTag : string, kind : st
     if (at <= nowMs + 2000) {
       continue
     }
+    // 标题：村庄名 + 升级项目名 + 升级完成，一眼能看出是哪个村的什么东西升完了
+    // 正文：类别 + 等级变化，类别用来区分建筑工人 / 实验室 / 宠物屋，以及实验室下的部队 / 法术
     // 文案用 up.name：建筑在名称表里查到就显示中文名，查不到时 name 等于 id
     // key 里仍用 up.id：id 是稳定的身份标识，改名称表里的中文名不会导致重复提醒
-    const detail = up.category.length > 0 ? `${up.category}：${up.name} ${up.levelText}` : `${up.name} ${up.levelText}`
+    const detail = up.category.length > 0 ? `${kind} · ${up.category} · ${up.levelText}` : `${kind} · ${up.levelText}`
     const item : NotifyPendingItem = {
       key: buildKey(playerTag, kind, up),
       triggerAtMs: at,
-      title: `${kind}升级完成 · ${playerTag}`,
+      title: `${playerName} · ${up.name} 升级完成`,
       content: detail
     }
     list.push(item)
@@ -121,9 +124,10 @@ function buildDesired(nowMs : number) : NotifyPendingItem[] {
   const players = homeList.value
   for (let i = 0; i < players.length; i++) {
     const p = players[i]
-    appendDesired(list, p.id, '建筑工人', p.builder.list, nowMs)
-    appendDesired(list, p.id, '实验室', p.lab.list, nowMs)
-    appendDesired(list, p.id, '宠物屋', p.pet.list, nowMs)
+    // 显示用 p.name（玩家可编辑的村庄名，未编辑时等于标签），key 仍用 p.id 保证稳定
+    appendDesired(list, p.id, p.name, '建筑工人', p.builder.list, nowMs)
+    appendDesired(list, p.id, p.name, '实验室', p.lab.list, nowMs)
+    appendDesired(list, p.id, p.name, '宠物屋', p.pet.list, nowMs)
   }
   return list
 }
@@ -169,7 +173,9 @@ export function syncAlarms() {
   for (let i = 0; i < desired.length; i++) {
     const d = desired[i]
     const p = findPending(pending, d.key)
-    if (p == null || Math.abs(p.triggerAtMs - d.triggerAtMs) > 1000) {
+    // 时间、标题、正文任一不一致都要重新登记：
+    // 村庄改名后 key 与时间都不变、只有标题变化，若只比时间，系统里会留着改名前的旧标题
+    if (p == null || Math.abs(p.triggerAtMs - d.triggerAtMs) > 1000 || p.title != d.title || p.content != d.content) {
       const options : NotifyOptions = {
         key: d.key,
         triggerAtMs: d.triggerAtMs,
