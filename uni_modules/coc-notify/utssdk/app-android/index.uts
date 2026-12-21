@@ -46,6 +46,8 @@ const CHANNEL_NAME : string = '升级完成提醒'
 const DEFAULT_TITLE : string = '升级完成提醒'
 const DEFAULT_CONTENT : string = '升级已完成，上线看看吧'
 const META_KEY : string = 'key'
+const META_TITLE : string = 'title'
+const META_CONTENT : string = 'content'
 const TAG : string = 'CocNotify'
 const KEY_ALARM_MODE : string = 'alarm_mode'
 const MODE_EXACT : string = 'exact'
@@ -180,28 +182,35 @@ function keyToRequestCode(key : string) : number {
   return h
 }
 
-function fireIntent(context : Context, key : string) : Intent {
+// 文案随闹钟一起放进 Intent：闹钟真正触发时不再依赖 SharedPreferences
+// 系统在 Doze / 内存紧张时可能把闹钟延后几十分钟，期间应用侧可能已经清理过待提醒记录，
+// 若只从存储里读文案，延后的通知就会退化成通用文案
+function fireIntent(context : Context, key : string, title : string, content : string) : Intent {
   const intent = new Intent()
   intent.setClassName(context.getPackageName(), RECEIVER_CLASS)
   intent.setAction(ACTION_FIRE)
   intent.putExtra(META_KEY, key)
+  intent.putExtra(META_TITLE, title)
+  intent.putExtra(META_CONTENT, content)
   return intent
 }
 
-function createFireIntent(context : Context, key : string) : PendingIntent {
+function createFireIntent(context : Context, key : string, title : string, content : string) : PendingIntent {
   let flags = PendingIntent.FLAG_UPDATE_CURRENT
   if (Build.VERSION.SDK_INT >= 23) {
     flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
   }
-  return PendingIntent.getBroadcast(context, keyToRequestCode(key).toInt(), fireIntent(context, key), flags)
+  return PendingIntent.getBroadcast(context, keyToRequestCode(key).toInt(), fireIntent(context, key, title, content), flags)
 }
 
+// PendingIntent 匹配只比较 action / class 等字段，不看 extras，
+// 所以这里传空文案也能找到同一个 PendingIntent 用于取消
 function findFireIntent(context : Context, key : string) : PendingIntent | null {
   let flags = PendingIntent.FLAG_NO_CREATE
   if (Build.VERSION.SDK_INT >= 23) {
     flags = PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE
   }
-  return PendingIntent.getBroadcast(context, keyToRequestCode(key).toInt(), fireIntent(context, key), flags)
+  return PendingIntent.getBroadcast(context, keyToRequestCode(key).toInt(), fireIntent(context, key, '', ''), flags)
 }
 
 // setAlarmClock 需要一个「点击状态栏闹钟图标时」使用的 PendingIntent
@@ -217,9 +226,9 @@ function createShowIntent(context : Context, key : string) : PendingIntent | nul
   return PendingIntent.getActivity(context, keyToRequestCode(key).toInt(), launchIntent, flags)
 }
 
-function armAlarm(context : Context, key : string, triggerAtMs : number) : boolean {
+function armAlarm(context : Context, key : string, triggerAtMs : number, title : string, content : string) : boolean {
   const am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-  const pi = createFireIntent(context, key)
+  const pi = createFireIntent(context, key, title, content)
   const at = triggerAtMs.toLong()
   if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) {
     am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
@@ -294,7 +303,7 @@ function rearmStored(context : Context) {
       removePending(context, keys[i])
       continue
     }
-    armAlarm(context, keys[i], at)
+    armAlarm(context, keys[i], at, readPendingTitle(context, keys[i]), readPendingText(context, keys[i]))
     keep.push(keys[i])
   }
   if (keep.length != keys.length) {
@@ -324,8 +333,16 @@ export class AlarmReceiver extends BroadcastReceiver {
       if (key.length == 0) {
         return
       }
-      const title = readPendingTitle(context, key)
-      const content = readPendingText(context, key)
+      // 优先用登记闹钟时塞进 Intent 的文案（不依赖存储，闹钟被延后也不会丢文案）
+      // 开机 / 应用更新后重建的闹钟若没带文案，再退回存储里的记录，最后才用通用兜底文案
+      let title = intent.getStringExtra(META_TITLE) ?? ''
+      let content = intent.getStringExtra(META_CONTENT) ?? ''
+      if (title.length == 0) {
+        title = readPendingTitle(context, key)
+      }
+      if (content.length == 0) {
+        content = readPendingText(context, key)
+      }
       showNotification(context, keyToRequestCode(key), title.length > 0 ? title : DEFAULT_TITLE,
         content.length > 0 ? content : DEFAULT_CONTENT)
       removePending(context, key)
@@ -346,7 +363,7 @@ export const scheduleNotify : ScheduleNotify = function (options : NotifyOptions
     keys.push(options.key)
     writeKeys(context, keys)
   }
-  const exact = armAlarm(context, options.key, options.triggerAtMs)
+  const exact = armAlarm(context, options.key, options.triggerAtMs, options.title, options.content)
   return exact ? 'exact' : 'inexact'
 }
 
@@ -380,8 +397,9 @@ export const getPendingNotifies : GetPendingNotifies = function () : Array<Notif
   for (let i = 0; i < keys.length; i++) {
     const at = readPendingTime(context, keys[i])
     if (at <= t) {
-      disarmAlarm(context, keys[i])
-      removePending(context, keys[i])
+      // 已到点但闹钟可能还没真正送达（Doze / 省电策略会把它延后），
+      // 这里只把记录从索引里摘掉、不删除文案，交给接收器在真正弹出通知后再清理，
+      // 否则延后送达的通知会读不到文案，退化成「升级完成提醒」这种通用标题
       continue
     }
     const item : NotifyPendingItem = {

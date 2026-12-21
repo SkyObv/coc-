@@ -38,7 +38,7 @@ export type CancelAllNotify = () => void
 /** 按本地已保存的记录重新登记所有闹钟（应用启动 / 开机 / 更新后调用） */
 export type RearmAll = () => void
 
-/** 读取全部尚未触发的通知（已到点的记录会被自动删除） */
+/** 读取全部尚未触发的通知（已到点的记录不再返回，但文案会保留到闹钟真正送达后再清理） */
 export type GetPendingNotifies = () => Array<NotifyPendingItem>
 
 /** 系统通知权限是否已开启 */

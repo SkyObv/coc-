@@ -12,6 +12,12 @@
 		
 		<!-- 村庄数据卡片：只渲染当前选中的那个村庄，其余村庄在顶部下拉面板里切换 -->
 		<page-container v-for="(item, index) in visibleList" :key="index">
+			<!-- 世界分界线（上）：主世界内容从这行往下开始 -->
+			<view class="world-bar">
+				<view class="world-pip"></view>
+				<text class="world-tag">主世界</text>
+				<view class="world-line"></view>
+			</view>
 			<view class="card-row">
 				<view class="card-id-row">
 					<text class="card-id">{{ item.name }}</text>
@@ -144,6 +150,14 @@
 					</view>
 					<text class="upgrade-empty" v-if="item.helpers.length == 0">暂无帮手</text>
 				</view>
+				<!-- 世界分界线（下）：夜世界内容从这里往下渲染，与上方主世界内容上下排布，不做切换
+				     夜世界解析还没做，先用占位提示；接入后把这里换成夜世界自己的区块即可 -->
+				<view class="world-bar world-bar-split">
+					<view class="world-pip world-pip-night"></view>
+					<text class="world-tag world-tag-night">夜世界</text>
+					<view class="world-line world-line-night"></view>
+				</view>
+				<text class="upgrade-empty">夜世界数据暂未接入</text>
 			</view>
 		</page-container>
 
@@ -507,6 +521,52 @@
 		font-size: 16px;
 		font-weight: 500;
 		color: #1F2329;
+	}
+
+	/* 世界分界线：左侧短竖条 + 世界名 + 向右延伸的细线，作为主世界 / 夜世界的区块标识
+	   主世界在上、夜世界在下，两者只是上下排布，不做切换；靠色系区分：靛紫 = 主世界，青蓝 = 夜世界 */
+	.world-bar {
+		flex-direction: row;
+		align-items: center;
+		margin-bottom: 12px;
+	}
+
+	/* 夜世界那条线同时充当两个世界之间的分隔：上方主世界内容结束，下方开始夜世界 */
+	.world-bar-split {
+		margin-top: 16px;
+	}
+
+	.world-pip {
+		width: 3px;
+		height: 14px;
+		border-radius: 2px;
+		background-color: #4F46E5;
+		margin-right: 6px;
+	}
+
+	.world-pip-night {
+		background-color: #0891B2;
+	}
+
+	.world-tag {
+		font-size: 12px;
+		font-weight: 600;
+		color: #4F46E5;
+	}
+
+	.world-tag-night {
+		color: #0E7490;
+	}
+
+	.world-line {
+		flex: 1;
+		height: 1px;
+		margin-left: 8px;
+		background-color: rgba(79, 70, 229, 0.2);
+	}
+
+	.world-line-night {
+		background-color: rgba(8, 145, 178, 0.2);
 	}
 
 	.card-row {

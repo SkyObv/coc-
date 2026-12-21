@@ -97,7 +97,7 @@
 			<view class="perm-row">
 				<view class="row-main">
 					<text class="perm-name">测试提醒</text>
-					<text class="perm-state">5 秒后弹出一条测试通知，可先退回桌面验证</text>
+					<text class="perm-state">5 秒后按当前待提醒项的文案弹出一条测试通知，可先退回桌面验证</text>
 				</view>
 				<view class="perm-btn" @click="onTest">
 					<text class="perm-btn-text">测试</text>
@@ -128,7 +128,8 @@
 		alarmMode,
 		setNotifyAlarmMode,
 		permRevision,
-		resyncAlarms
+		resyncAlarms,
+		previewNotify
 	} from '@/utils/notify.uts'
 	import { refreshNotices } from '@/components/notice-view/notice.uts'
 	import { scheduleNotify, NotifyOptions, AlarmMode } from '@/uni_modules/coc-notify'
@@ -279,17 +280,25 @@
 	}
 
 	// 测试提醒：5 秒后触发一条真实系统通知，用于验证权限与闹钟链路
+	// 文案优先用当前真实的待提醒项，这样不必等到真实到点，就能验证系统横幅的「村庄名 · 建筑名 升级完成」格式
 	const onTest = () => {
 		if (!notifyEnabled.value) {
 			uni.showToast({ title: '请先开启提醒', icon: 'none' })
 			return
 		}
 		const now = Date.now()
+		const preview = previewNotify()
+		let title = '测试提醒'
+		let content = '如果你看到这条通知，说明提醒功能正常'
+		if (preview != null) {
+			title = preview.title
+			content = preview.content
+		}
 		const options : NotifyOptions = {
 			key: `test|${now}`,
 			triggerAtMs: now + 5000,
-			title: '测试提醒',
-			content: '如果你看到这条通知，说明提醒功能正常'
+			title: title,
+			content: content
 		}
 		const result = scheduleNotify(options)
 		refreshNotices()

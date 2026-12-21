@@ -132,6 +132,16 @@ function buildDesired(nowMs : number) : NotifyPendingItem[] {
   return list
 }
 
+// 设置页「测试提醒」取一条真实待提醒的文案：不用等到真实到点，就能验证系统横幅的标题 / 正文格式
+// 没有待提醒项时返回 null，由调用方退回通用文案
+export function previewNotify() : NotifyPendingItem | null {
+  const desired = buildDesired(Date.now())
+  if (desired.length == 0) {
+    return null
+  }
+  return desired[0]
+}
+
 function containsKey(list : NotifyPendingItem[], key : string) : boolean {
   for (let i = 0; i < list.length; i++) {
     if (list[i].key == key) {
