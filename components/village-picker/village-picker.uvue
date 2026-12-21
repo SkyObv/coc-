@@ -1,0 +1,259 @@
+<template>
+	<!--
+		村庄选择器：放在顶部导航栏的下拉面板里
+		- 首页只显示一个村庄，这里列出所有村庄供切换
+		- 每个条目就是原来「收起态」卡片的样式：村庄标签 + 本数 + 四个栏目的空闲状态
+		- 点击条目切换选中村庄，并通知父组件收起下拉面板
+		- 数据直接取 homedate.uts 的响应式列表，不通过 prop 传递（避免数组 prop 的类型声明）
+	-->
+	<view class="picker">
+		<view class="picker-head">
+			<text class="picker-title">选择村庄</text>
+			<text class="picker-count">{{ homeList.length }} 个</text>
+		</view>
+
+		<!-- 村庄列表：超过 4 个时内部滚动，避免下拉面板占满整屏 -->
+		<scroll-view class="picker-list" direction="vertical" :style="{ height: listHeight }" v-if="homeList.length > 0">
+			<view class="pick-item" :class="{ 'pick-item-active': villageKey(item) == activeKey }" v-for="(item, index) in homeList" :key="index" @click="onPick(item)">
+				<view class="pick-head">
+					<view class="pick-id-row">
+						<text class="pick-id">{{ item.name }}</text>
+						<view class="pick-th" v-if="item.townHallLevel > 0">
+							<text class="pick-th-text">{{ item.townHallLevel }}本</text>
+						</view>
+					</view>
+					<!-- 当前选中项给一个「当前」标记，其余显示更新时间 -->
+					<view class="pick-current" v-if="villageKey(item) == activeKey">
+						<text class="pick-current-text">当前</text>
+					</view>
+					<text class="pick-time" v-else>更新于 {{ item.updatetime }}</text>
+				</view>
+				<view class="pick-summary">
+					<view class="summary-chip">
+						<text class="summary-label">建筑工人</text>
+						<text class="summary-num" :class="{ idle: item.builder.idle > 0 }">空闲 {{ item.builder.idle }}/{{ item.builder.total }}</text>
+					</view>
+					<view class="summary-chip">
+						<text class="summary-label">实验室</text>
+						<text class="summary-num" :class="{ idle: item.lab.idle > 0 }">空闲 {{ item.lab.idle }}/{{ item.lab.total }}</text>
+					</view>
+					<view class="summary-chip">
+						<text class="summary-label">宠物屋</text>
+						<text class="summary-num" :class="{ idle: item.pet.idle > 0 }">空闲 {{ item.pet.idle }}/{{ item.pet.total }}</text>
+					</view>
+					<view class="summary-chip summary-chip-last">
+						<text class="summary-label">帮手</text>
+						<text class="summary-num" :class="{ idle: item.helperReady > 0 }">可用 {{ item.helperReady }}/{{ item.helpers.length }}</text>
+					</view>
+				</view>
+			</view>
+		</scroll-view>
+
+		<!-- 没有村庄数据时的提示 -->
+		<view class="picker-empty" v-else>
+			<text class="picker-empty-text">暂无村庄数据，请先在首页点击「同步数据」导入</text>
+		</view>
+	</view>
+</template>
+
+<script setup lang="uts">
+	import { computed } from 'vue'
+	import { homeList } from '@/components/home-view/homedate.uts'
+	import { HomeDate } from '@/components/home-view/model/home-date.uts'
+	import { villageKey, selectVillage, effectiveSelectedKey } from '@/components/home-view/village-select.uts'
+
+	const emit = defineEmits(['select'])
+
+	// 单行高度估算值（标签行 + 更新时间 + 四个空闲小块 + 内边距），用于计算列表可视高度
+	const ROW_HEIGHT : number = 112
+	// 最多同时显示 4 行，超出部分在列表内部滚动
+	const MAX_ROWS : number = 4
+
+	// 列表高度：按实际村庄数量计算，村庄少于 4 个时不留空白
+	const listHeight = computed(() : string => {
+		const n = homeList.value.length
+		const rows = n > MAX_ROWS ? MAX_ROWS : n
+		return `${rows * ROW_HEIGHT}px`
+	})
+
+	// 实际生效的选中键：选中项失效时回退到第一个，保证「当前」标记与首页显示的是同一个村庄
+	const activeKey = computed(() : string => {
+		return effectiveSelectedKey(homeList.value)
+	})
+
+	// 点击某个村庄：写入选中项并通知父组件（父组件负责收起下拉面板）
+	const onPick = (item : HomeDate) => {
+		const key = villageKey(item)
+		selectVillage(key)
+		emit('select', key)
+	}
+</script>
+
+<style>
+	.picker {
+		flex-direction: column;
+	}
+
+	.picker-head {
+		/* 小标题行：左侧标题，右侧村庄总数 */
+		flex-direction: row;
+		align-items: center;
+		justify-content: space-between;
+		margin-bottom: 10px;
+	}
+
+	.picker-title {
+		font-size: 13px;
+		font-weight: 600;
+		color: #1F2329;
+	}
+
+	.picker-count {
+		font-size: 12px;
+		color: #8A8F99;
+	}
+
+	.picker-list {
+		/* 高度由 :style 动态给出（按村庄数量计算），超出时内部滚动 */
+		flex-direction: column;
+	}
+
+	.pick-item {
+		/* 条目：与首页卡片同样的毛玻璃质感，选中时加靛紫描边区分 */
+		flex-direction: column;
+		padding-top: 12px;
+		padding-bottom: 12px;
+		padding-left: 12px;
+		padding-right: 12px;
+		margin-bottom: 10px;
+		border-radius: 14px;
+		background-color: rgba(79, 70, 229, 0.05);
+		border-width: 1px;
+		border-style: solid;
+		border-color: rgba(79, 70, 229, 0.08);
+	}
+
+	.pick-item-active {
+		/* 当前选中项：靛紫描边 + 更实的淡紫底 */
+		background-color: rgba(79, 70, 229, 0.10);
+		border-color: rgba(79, 70, 229, 0.35);
+	}
+
+	.pick-head {
+		/* 标签行：左边村庄标签 + 本数，右边更新时间或「当前」标记 */
+		flex-direction: row;
+		align-items: center;
+		justify-content: space-between;
+	}
+
+	.pick-id-row {
+		flex-direction: row;
+		align-items: center;
+		flex-shrink: 1;
+	}
+
+	.pick-id {
+		font-size: 15px;
+		font-weight: 600;
+		color: #1F2329;
+	}
+
+	.pick-th {
+		/* 本数徽标：与首页卡片一致 */
+		margin-left: 8px;
+		padding-left: 8px;
+		padding-right: 8px;
+		padding-top: 2px;
+		padding-bottom: 2px;
+		border-radius: 8px;
+		background-color: rgba(79, 70, 229, 0.1);
+	}
+
+	.pick-th-text {
+		font-size: 12px;
+		font-weight: 600;
+		color: #4F46E5;
+	}
+
+	.pick-time {
+		font-size: 11px;
+		color: #8A8F99;
+		flex-shrink: 0;
+		margin-left: 8px;
+	}
+
+	.pick-current {
+		/* 「当前」标记：靛紫实底小胶囊，比更新时间更醒目 */
+		padding-left: 8px;
+		padding-right: 8px;
+		padding-top: 2px;
+		padding-bottom: 2px;
+		border-radius: 8px;
+		background-color: #4F46E5;
+		flex-shrink: 0;
+		margin-left: 8px;
+	}
+
+	.pick-current-text {
+		font-size: 11px;
+		font-weight: 600;
+		color: #FFFFFF;
+	}
+
+	.pick-summary {
+		/* 四个栏目的空闲状态并排：与原折叠态卡片完全一致的排布 */
+		flex-direction: row;
+		align-items: stretch;
+		margin-top: 10px;
+	}
+
+	.summary-chip {
+		flex: 1;
+		flex-direction: column;
+		align-items: center;
+		padding-top: 6px;
+		padding-bottom: 6px;
+		margin-right: 8px;
+		border-radius: 10px;
+		background-color: rgba(255, 255, 255, 0.7);
+	}
+
+	.summary-chip-last {
+		margin-right: 0px;
+	}
+
+	.summary-label {
+		font-size: 10px;
+		color: #8A8F99;
+	}
+
+	.summary-num {
+		font-size: 12px;
+		font-weight: 600;
+		color: #1F2329;
+		margin-top: 2px;
+	}
+
+	.idle {
+		/* 有空闲位时数值变绿，和首页保持一致 */
+		color: #16A34A;
+	}
+
+	.picker-empty {
+		/* 空状态：居中提示 */
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		padding-top: 20px;
+		padding-bottom: 20px;
+		border-width: 1px;
+		border-style: dashed;
+		border-color: rgba(79, 70, 229, 0.2);
+		border-radius: 12px;
+	}
+
+	.picker-empty-text {
+		font-size: 12px;
+		color: #8A8F99;
+	}
+</style>

@@ -1,33 +1,25 @@
 {
-  "version": 1,
-  "categories": [
-    {
-      "id": "potion",
-      "name": "魔法药水"
-    },
-    {
-      "id": "snack",
-      "name": "魔法零食"
-    }
-  ],
-  "ignore": [
-    "clocktower_cooldown"
-  ],
-  "items": [
-    {
-      "key": "lab_boost",
+  "注释": {
+    "总说明": "顶层这几个分类都是主世界（家乡）的配置；以后夜世界单独建表（独立配置或独立解析模块），不复用这里的名称表",
+    "增益物品": "所有加速类物品（药水、零食等）：键名是物品名，id 必须与玩家数据 boosts 里的字段名一致，multiplier 是加速倍数，targets 是加速目标（lab 实验室 / pet 宠物小屋 / builder 建筑工人升级 / hero 英雄升级）",
+    "建筑工人升级": "所有占用建筑工人的升级项目（建筑、英雄等）：数组，每项写 id / name / img_path",
+    "实验室升级": "所有在实验室研究的项目（部队、攻城机器、法术）：格式与建筑工人升级一致，暂未填写",
+    "宠物升级": "所有在宠物屋升级的项目：格式与建筑工人升级一致，暂未填写",
+    "ignore": "玩家数据 boosts 里不参与加速计算、也不需要提示的字段"
+  },
+  "增益物品": {
+    "研究药水": {
+      "id": "lab_boost",
       "name": "研究药水",
-      "category": "potion",
       "duration": 3600,
       "multiplier": 24,
       "targets": [
         "lab"
       ]
     },
-    {
-      "key": "lab_consumable",
+    "研究浓汤": {
+      "id": "lab_consumable",
       "name": "研究浓汤",
-      "category": "snack",
       "duration": 3600,
       "multiplier": 4,
       "targets": [
@@ -35,5 +27,669 @@
         "pet"
       ]
     }
+  },
+  "建筑工人升级": [
+    {
+      "id": 1000000,
+      "name": "军营",
+      "img_path": "none"
+    },
+    {
+      "id": 1000001,
+      "name": "大本营",
+      "img_path": "none"
+    },
+    {
+      "id": 1000002,
+      "name": "圣水收集器",
+      "img_path": "none"
+    },
+    {
+      "id": 1000003,
+      "name": "圣水瓶",
+      "img_path": "none"
+    },
+    {
+      "id": 1000004,
+      "name": "金矿",
+      "img_path": "none"
+    },
+    {
+      "id": 1000005,
+      "name": "储金罐",
+      "img_path": "none"
+    },
+    {
+      "id": 1000006,
+      "name": "兵营",
+      "img_path": "none"
+    },
+    {
+      "id": 1000007,
+      "name": "实验室",
+      "img_path": "none"
+    },
+    {
+      "id": 1000008,
+      "name": "加农炮",
+      "img_path": "none"
+    },
+    {
+      "id": 1000009,
+      "name": "箭塔",
+      "img_path": "none"
+    },
+    {
+      "id": 1000010,
+      "name": "城墙",
+      "img_path": "none"
+    },
+    {
+      "id": 1000011,
+      "name": "法师塔",
+      "img_path": "none"
+    },
+    {
+      "id": 1000012,
+      "name": "防空火箭",
+      "img_path": "none"
+    },
+    {
+      "id": 1000013,
+      "name": "迫击炮",
+      "img_path": "none"
+    },
+    {
+      "id": 1000014,
+      "name": "部落城堡",
+      "img_path": "none"
+    },
+    {
+      "id": 1000015,
+      "name": "建筑工人小屋",
+      "img_path": "none"
+    },
+    {
+      "id": 1000019,
+      "name": "特斯拉电磁塔",
+      "img_path": "none"
+    },
+    {
+      "id": 1000020,
+      "name": "法术工厂",
+      "img_path": "none"
+    },
+    {
+      "id": 1000021,
+      "name": "十字连弩",
+      "img_path": "none"
+    },
+    {
+      "id": 1000023,
+      "name": "暗黑重油钻井",
+      "img_path": "none"
+    },
+    {
+      "id": 1000024,
+      "name": "暗黑重油罐",
+      "img_path": "none"
+    },
+    {
+      "id": 1000026,
+      "name": "暗黑兵营",
+      "img_path": "none"
+    },
+    {
+      "id": 1000027,
+      "name": "地狱之塔",
+      "img_path": "none"
+    },
+    {
+      "id": 1000028,
+      "name": "空气炮",
+      "img_path": "none"
+    },
+    {
+      "id": 1000029,
+      "name": "暗黑法术工厂",
+      "img_path": "none"
+    },
+    {
+      "id": 1000031,
+      "name": "天鹰火炮",
+      "img_path": "none"
+    },
+    {
+      "id": 1000032,
+      "name": "炸弹塔",
+      "img_path": "none"
+    },
+    {
+      "id": 1000059,
+      "name": "攻城机器工坊",
+      "img_path": "none"
+    },
+    {
+      "id": 1000064,
+      "name": "B.O.B 的小屋",
+      "img_path": "none"
+    },
+    {
+      "id": 1000067,
+      "name": "投石炮",
+      "img_path": "none"
+    },
+    {
+      "id": 1000068,
+      "name": "战宠小屋",
+      "img_path": "none"
+    },
+    {
+      "id": 1000070,
+      "name": "铁匠铺",
+      "img_path": "none"
+    },
+    {
+      "id": 1000071,
+      "name": "英雄殿堂",
+      "img_path": "none"
+    },
+    {
+      "id": 1000072,
+      "name": "法术塔",
+      "img_path": "none"
+    },
+    {
+      "id": 1000077,
+      "name": "擎天巨柱",
+      "img_path": "none"
+    },
+    {
+      "id": 1000079,
+      "name": "复合机械塔",
+      "img_path": "none"
+    },
+    {
+      "id": 1000084,
+      "name": "多人箭塔",
+      "img_path": "none"
+    },
+    {
+      "id": 1000085,
+      "name": "跳弹加农炮",
+      "img_path": "none"
+    },
+    {
+      "id": 1000086,
+      "name": "反击之塔",
+      "img_path": "none"
+    },
+    {
+      "id": 1000089,
+      "name": "火焰喷射器",
+      "img_path": "none"
+    },
+    {
+      "id": 1000093,
+      "name": "帮手小屋",
+      "img_path": "none"
+    },
+    {
+      "id": 1000097,
+      "name": "制作站",
+      "img_path": "none"
+    },
+    {
+      "id": 1000102,
+      "name": "超级法师塔",
+      "img_path": "none"
+    },
+    {
+      "id": 1000106,
+      "name": "小队训练营",
+      "img_path": "none"
+    },
+    {
+      "id": 1000107,
+      "name": "尖刺塔",
+      "img_path": "none"
+    },
+    {
+      "id": 1000108,
+      "name": "烟花炮手塔",
+      "img_path": "none"
+    },
+    {
+      "id": 12000000,
+      "name": "炸弹",
+      "img_path": "none"
+    },
+    {
+      "id": 12000001,
+      "name": "隐形弹簧",
+      "img_path": "none"
+    },
+    {
+      "id": 12000002,
+      "name": "巨型炸弹",
+      "img_path": "none"
+    },
+    {
+      "id": 12000005,
+      "name": "空中炸弹",
+      "img_path": "none"
+    },
+    {
+      "id": 12000006,
+      "name": "搜空地雷",
+      "img_path": "none"
+    },
+    {
+      "id": 12000008,
+      "name": "骷髅陷阱",
+      "img_path": "none"
+    },
+    {
+      "id": 12000016,
+      "name": "飓风陷阱",
+      "img_path": "none"
+    },
+    {
+      "id": 12000020,
+      "name": "终极炸弹",
+      "img_path": "none"
+    },
+    {
+      "id": 28000000,
+      "name": "野蛮人之王",
+      "img_path": "none"
+    },
+    {
+      "id": 28000001,
+      "name": "弓箭女王",
+      "img_path": "none"
+    },
+    {
+      "id": 28000002,
+      "name": "大守护者",
+      "img_path": "none"
+    },
+    {
+      "id": 28000004,
+      "name": "飞盾战神",
+      "img_path": "none"
+    },
+    {
+      "id": 28000006,
+      "name": "亡灵王子",
+      "img_path": "none"
+    },
+    {
+      "id": 28000007,
+      "name": "龙公爵",
+      "img_path": "none"
+    }
+  ],
+  "实验室升级": [
+    {
+      "id": 26000000,
+      "name": "雷电法术",
+      "img_path": "none"
+    },
+    {
+      "id": 26000001,
+      "name": "治疗法术",
+      "img_path": "none"
+    },
+    {
+      "id": 26000002,
+      "name": "狂暴法术",
+      "img_path": "none"
+    },
+    {
+      "id": 26000003,
+      "name": "弹跳法术",
+      "img_path": "none"
+    },
+    {
+      "id": 26000005,
+      "name": "冰冻法术",
+      "img_path": "none"
+    },
+    {
+      "id": 26000009,
+      "name": "毒药法术",
+      "img_path": "none"
+    },
+    {
+      "id": 26000010,
+      "name": "地震法术",
+      "img_path": "none"
+    },
+    {
+      "id": 26000011,
+      "name": "急速法术",
+      "img_path": "none"
+    },
+    {
+      "id": 26000016,
+      "name": "复制法术",
+      "img_path": "none"
+    },
+    {
+      "id": 26000017,
+      "name": "骷髅法术",
+      "img_path": "none"
+    },
+    {
+      "id": 26000028,
+      "name": "蝙蝠法术",
+      "img_path": "none"
+    },
+    {
+      "id": 26000035,
+      "name": "隐身法术",
+      "img_path": "none"
+    },
+    {
+      "id": 26000053,
+      "name": "召回法术",
+      "img_path": "none"
+    },
+    {
+      "id": 26000070,
+      "name": "蔓生法术",
+      "img_path": "none"
+    },
+    {
+      "id": 26000098,
+      "name": "复活法术",
+      "img_path": "none"
+    },
+    {
+      "id": 26000109,
+      "name": "冰块法术",
+      "img_path": "none"
+    },
+    {
+      "id": 26000120,
+      "name": "图腾法术",
+      "img_path": "none"
+    },
+    {
+      "id": 26000123,
+      "name": "愤怒法术",
+      "img_path": "none"
+    },
+    {
+      "id": 4000051,
+      "name": "攻城战车",
+      "img_path": "none"
+    },
+    {
+      "id": 4000052,
+      "name": "攻城飞艇",
+      "img_path": "none"
+    },
+    {
+      "id": 4000062,
+      "name": "攻城石车",
+      "img_path": "none"
+    },
+    {
+      "id": 4000075,
+      "name": "攻城兵营",
+      "img_path": "none"
+    },
+    {
+      "id": 4000087,
+      "name": "攻城滚木车",
+      "img_path": "none"
+    },
+    {
+      "id": 4000091,
+      "name": "烈焰战车",
+      "img_path": "none"
+    },
+    {
+      "id": 4000092,
+      "name": "攻城钻头",
+      "img_path": "none"
+    },
+    {
+      "id": 4000135,
+      "name": "部队发射器",
+      "img_path": "none"
+    },
+    {
+      "id": 4000000,
+      "name": "野蛮人",
+      "img_path": "none"
+    },
+    {
+      "id": 4000001,
+      "name": "弓箭手",
+      "img_path": "none"
+    },
+    {
+      "id": 4000002,
+      "name": "哥布林",
+      "img_path": "none"
+    },
+    {
+      "id": 4000003,
+      "name": "巨人",
+      "img_path": "none"
+    },
+    {
+      "id": 4000004,
+      "name": "炸弹人",
+      "img_path": "none"
+    },
+    {
+      "id": 4000005,
+      "name": "气球兵",
+      "img_path": "none"
+    },
+    {
+      "id": 4000006,
+      "name": "法师",
+      "img_path": "none"
+    },
+    {
+      "id": 4000007,
+      "name": "天使",
+      "img_path": "none"
+    },
+    {
+      "id": 4000008,
+      "name": "飞龙",
+      "img_path": "none"
+    },
+    {
+      "id": 4000009,
+      "name": "皮卡超人",
+      "img_path": "none"
+    },
+    {
+      "id": 4000010,
+      "name": "亡灵",
+      "img_path": "none"
+    },
+    {
+      "id": 4000011,
+      "name": "野猪骑士",
+      "img_path": "none"
+    },
+    {
+      "id": 4000012,
+      "name": "瓦基丽武神",
+      "img_path": "none"
+    },
+    {
+      "id": 4000013,
+      "name": "戈仑石人",
+      "img_path": "none"
+    },
+    {
+      "id": 4000015,
+      "name": "女巫",
+      "img_path": "none"
+    },
+    {
+      "id": 4000017,
+      "name": "熔岩猎犬",
+      "img_path": "none"
+    },
+    {
+      "id": 4000022,
+      "name": "巨石投手",
+      "img_path": "none"
+    },
+    {
+      "id": 4000023,
+      "name": "飞龙宝宝",
+      "img_path": "none"
+    },
+    {
+      "id": 4000024,
+      "name": "掘地矿工",
+      "img_path": "none"
+    },
+    {
+      "id": 4000053,
+      "name": "雪傀儡",
+      "img_path": "none"
+    },
+    {
+      "id": 4000058,
+      "name": "冰雪傀儡",
+      "img_path": "none"
+    },
+    {
+      "id": 4000059,
+      "name": "雷电飞龙",
+      "img_path": "none"
+    },
+    {
+      "id": 4000065,
+      "name": "飞龙骑士",
+      "img_path": "none"
+    },
+    {
+      "id": 4000082,
+      "name": "猎头者",
+      "img_path": "none"
+    },
+    {
+      "id": 4000095,
+      "name": "雷电泰坦",
+      "img_path": "none"
+    },
+    {
+      "id": 4000097,
+      "name": "见习守护者",
+      "img_path": "none"
+    },
+    {
+      "id": 4000109,
+      "name": "废墟女巫",
+      "img_path": "none"
+    },
+    {
+      "id": 4000110,
+      "name": "根须骑士",
+      "img_path": "none"
+    },
+    {
+      "id": 4000123,
+      "name": "德鲁伊",
+      "img_path": "none"
+    },
+    {
+      "id": 4000132,
+      "name": "投掷手",
+      "img_path": "none"
+    },
+    {
+      "id": 4000150,
+      "name": "熔炉",
+      "img_path": "none"
+    },
+    {
+      "id": 4000177,
+      "name": "陨石傀儡",
+      "img_path": "none"
+    },
+    {
+      "id": 4000188,
+      "name": "天空马车",
+      "img_path": "none"
+    }
+  ],
+  "宠物升级": [
+    {
+      "id": 73000000,
+      "name": "莱西",
+      "img_path": "none"
+    },
+    {
+      "id": 73000001,
+      "name": "强力牦牛",
+      "img_path": "none"
+    },
+    {
+      "id": 73000002,
+      "name": "电能猫头鹰",
+      "img_path": "none"
+    },
+    {
+      "id": 73000003,
+      "name": "独角兽",
+      "img_path": "none"
+    },
+    {
+      "id": 73000004,
+      "name": "凤凰",
+      "img_path": "none"
+    },
+    {
+      "id": 73000007,
+      "name": "毒蜥蜴",
+      "img_path": "none"
+    },
+    {
+      "id": 73000008,
+      "name": "迪吉",
+      "img_path": "none"
+    },
+    {
+      "id": 73000009,
+      "name": "冰霜",
+      "img_path": "none"
+    },
+    {
+      "id": 73000010,
+      "name": "灵狐",
+      "img_path": "none"
+    },
+    {
+      "id": 73000011,
+      "name": "愤怒水母",
+      "img_path": "none"
+    },
+    {
+      "id": 73000016,
+      "name": "喷嚏熊",
+      "img_path": "none"
+    },
+    {
+      "id": 73000017,
+      "name": "贪婪乌鸦",
+      "img_path": "none"
+    }
+  ],
+  "ignore": [
+    "clocktower_cooldown"
   ]
 }

@@ -13,6 +13,7 @@
 import { ref } from 'vue'
 import { DATA_DIR, getDataFilePath } from '@/utils/userdata.uts'
 import { HomeDate, buildHomeDate } from './model/home-date.uts'
+import { nameOf } from './village-name.uts'
 import { nowSeconds } from './model/format.uts'
 
 // 响应式列表：有几个数据文件就创建几个 HomeDate 对象
@@ -36,7 +37,11 @@ export function rebuildList() {
 	const nowTs = nowSeconds()
 	const arr : HomeDate[] = []
 	for (let i = 0; i < parsedDates.length; i++) {
-		arr.push(buildHomeDate(parsedDates[i], nowTs))
+		const d = buildHomeDate(parsedDates[i], nowTs)
+		// 显示名在构造后补上：名字存在本地存储里，不属于 json 解析结果，
+		// 所以放在这一层（入口层）取，解析层保持纯函数、不依赖存储
+		d.name = nameOf(d)
+		arr.push(d)
 	}
 	// 整体替换数组引用，确保视图层一定重新渲染
 	homeList.value = arr
@@ -62,6 +67,7 @@ function parseAndPush(text : string, fileName : string) : boolean {
 		rebuildList()
 		return true
 	} catch (e) {
+		console.log('解析村庄数据失败', fileName, JSON.stringify(e))
 		return false
 	}
 }

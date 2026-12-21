@@ -4,6 +4,7 @@
 
 import { UpgradeItem, applyHelperAssist, countUnfinished } from './upgrade-item.uts'
 import { DATA_BOB_HUT, DATA_BUILDER_HUT, DATA_TOWN_HALL } from './constants.uts'
+import { getUpgradeName } from './upgrade-catalog.uts'
 
 export class BuilderInfo {
 	busy : number        // 主世界工作中的建筑工人数（未完成的升级实例数）
@@ -11,10 +12,10 @@ export class BuilderInfo {
 	idle : number        // 主世界空闲建筑工人数（总数 - 工作中）
 	list : UpgradeItem[] // 正在使用工人升级的项目列表（一条 = 占用 1 个工人）
 
-	constructor(buildings : any[], heroes : any[], ts : number, nowTs : number, helperLevel : number = 0, helperCooldown : number = 0) {
+	constructor(buildings : any[], heroes : any[], ts : number, nowTs : number, helperLevel : number = 0, helperWorkdayRemain : number = 0) {
 		// 列表里保留已完成项（显示"已完成"），但只有未完成项才真正占用工人
 		// helperLevel 是建筑工人学徒的等级（0 = 没有帮手），带 helper 标记的升级项会被加速
-		this.list = collectBuilderUpgrading(buildings, heroes, ts, nowTs, helperLevel, helperCooldown)
+		this.list = collectBuilderUpgrading(buildings, heroes, ts, nowTs, helperLevel, helperWorkdayRemain)
 		this.total = countTotalBuilders(buildings)
 		let busy = countUnfinished(this.list)
 		// 数据异常时兜底，避免出现 7/6 这类超过总数的显示
@@ -81,7 +82,7 @@ export function readTownHallLevel(buildings : any[]) : number {
 
 // 收集建筑工人正在升级的项目（建筑 + 英雄），每条 = 1 个工人
 // 判定只看 timer > 0（导出那一刻在升级）；是否已经完成由 finishTs 与当前时间比较得出
-function collectBuilderUpgrading(buildings : any[], heroes : any[], ts : number, nowTs : number, helperLevel : number = 0, helperCooldown : number = 0) : UpgradeItem[] {
+function collectBuilderUpgrading(buildings : any[], heroes : any[], ts : number, nowTs : number, helperLevel : number = 0, helperWorkdayRemain : number = 0) : UpgradeItem[] {
 	const list : UpgradeItem[] = []
 	for (let i = 0; i < buildings.length; i++) {
 		const b = buildings[i] as any
@@ -91,8 +92,9 @@ function collectBuilderUpgrading(buildings : any[], heroes : any[], ts : number,
 		}
 		const lvl = b.lvl != null ? b.lvl as number : 0
 		// gear_up 不影响等级变化：已改装好的建筑升级同样是 lvl → lvl+1
-		const item = new UpgradeItem(`${b.data}`, ts + timer, lvl, lvl + 1, nowTs)
-		applyHelperAssist(item, b, ts, helperLevel, helperCooldown, nowTs)
+		// 名称按 data id 去「建筑工人升级」表里查，查不到就用 id 本身
+		const item = new UpgradeItem(`${b.data}`, ts + timer, lvl, lvl + 1, nowTs, '', getUpgradeName(`${b.data}`))
+		applyHelperAssist(item, b, ts, helperLevel, helperWorkdayRemain, nowTs)
 		list.push(item)
 	}
 	for (let i = 0; i < heroes.length; i++) {
@@ -102,8 +104,9 @@ function collectBuilderUpgrading(buildings : any[], heroes : any[], ts : number,
 			continue
 		}
 		const lvl = h.lvl != null ? h.lvl as number : 0
-		const item = new UpgradeItem(`${h.data}`, ts + timer, lvl, lvl + 1, nowTs)
-		applyHelperAssist(item, h, ts, helperLevel, helperCooldown, nowTs)
+		// 英雄与建筑共用这张名称表：表里配了英雄 id 就显示中文名，没配就显示 id
+		const item = new UpgradeItem(`${h.data}`, ts + timer, lvl, lvl + 1, nowTs, '', getUpgradeName(`${h.data}`))
+		applyHelperAssist(item, h, ts, helperLevel, helperWorkdayRemain, nowTs)
 		list.push(item)
 	}
 	return list

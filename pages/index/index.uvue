@@ -5,8 +5,23 @@
 		v-show 让三个组件保持挂载，各自的滚动位置 / 状态会被保留
 	-->
 	<view class="page">
-		<!-- 顶部导航栏：占据流式高度 -->
-		<nav-bar></nav-bar>
+		<!--
+			顶部导航栏：占据流式高度，右侧箭头负责上报展开 / 收起
+		-->
+		<nav-bar :active="currentTab" :expanded="dropdownOpen" @toggle="onDropdownToggle" @close="onCloseDropdown"></nav-bar>
+
+		<!--
+			下拉面板放在页面层级，而不是塞进导航栏内部：
+			导航栏高度固定 88px，App 端会把超出父容器范围的绝对定位子元素裁掉，面板就看不见了。
+			这里用 fixed 定位紧贴导航栏底部
+			显隐拆成「挂载」与「展开」两个状态，才能播动画：
+			  展开 = 先挂载（此时是收起态）→ 下一帧置为展开，过渡才会被触发
+			  收起 = 先置为收起态播动画 → 动画结束后卸载，避免透明面板继续挡住点击
+		-->
+		<view class="dropdown-mask" v-if="dropdownMounted" :class="{ open: dropdownVisible }" @click="onCloseDropdown"></view>
+		<view class="dropdown-panel" v-if="dropdownMounted" :class="{ open: dropdownVisible }">
+			<village-picker @select="onSelectVillage"></village-picker>
+		</view>
 
 		<!-- tab 内容区：三个组件同时挂载，按 currentTab 显隐；滚动事件上报给外壳 -->
 		<home-view v-show="currentTab == 'home'" :visible="tabBarVisible" @scroll="onScroll"></home-view>
@@ -27,8 +42,59 @@
 	const currentTab = ref('home')
 	// 底部栏是否显示：滚动时隐藏，静止后显示
 	const tabBarVisible = ref(true)
+	// 顶部下拉面板是否展开：由 nav-bar 上报期望值，这里持有状态（受控）
+	const dropdownOpen = ref(false)
+	// 面板是否已挂载：控制 v-if，卸载后透明面板不会再挡住页面点击
+	const dropdownMounted = ref(false)
+	// 面板是否处于展开态：控制 .open 类，驱动 opacity / transform 过渡
+	const dropdownVisible = ref(false)
+	// 动画时长，需与样式里的 transition-duration 保持一致
+	const DROPDOWN_ANIM_MS : number = 220
+	// 挂载后等一帧再置为展开，让过渡有初始态可对比（间隔太短可能被合并成一帧而不触发动画）
+	const DROPDOWN_NEXT_FRAME_MS : number = 20
+	// 显隐过渡计时器
+	let dropdownTimer = 0
 	// 滚动停止检测计时器
 	let hideTimer = 0
+
+	// 统一处理面板显隐：先清掉上一次未跑完的计时器，避免快速连点时动画错乱
+	const applyDropdown = (open : boolean) => {
+		dropdownOpen.value = open
+		if (dropdownTimer != 0) {
+			clearTimeout(dropdownTimer)
+			dropdownTimer = 0
+		}
+		if (open) {
+			// 先挂载（此时是收起态：透明 + 上移），下一帧再置为展开 → 淡入 + 下滑
+			dropdownMounted.value = true
+			dropdownTimer = setTimeout(() => {
+				dropdownTimer = 0
+				dropdownVisible.value = true
+			}, DROPDOWN_NEXT_FRAME_MS)
+		} else {
+			// 先置为收起态播动画，动画跑完再卸载，避免透明面板继续拦截触摸
+			dropdownVisible.value = false
+			dropdownTimer = setTimeout(() => {
+				dropdownTimer = 0
+				dropdownMounted.value = false
+			}, DROPDOWN_ANIM_MS)
+		}
+	}
+
+	// 顶部下拉箭头点击：nav-bar 只上报「切换一下」，实际展开状态由这里维护
+	const onDropdownToggle = () => {
+		applyDropdown(!dropdownOpen.value)
+	}
+
+	// 在下拉面板里选中某个村庄：选中项已由 village-picker 写入，这里只负责收起面板
+	const onSelectVillage = (key : string) => {
+		applyDropdown(false)
+	}
+
+	// 点击遮罩空白处 / 切换 tab：收起面板
+	const onCloseDropdown = () => {
+		applyDropdown(false)
+	}
 
 	// 底部栏点击：只切换显示的内容组件
 	const onTabChange = (key: string) => {
@@ -63,6 +129,18 @@
 		resyncAlarms()
 		refreshNotices()
 	})
+
+	// 页面卸载时清掉计时器：避免定时回调在组件销毁后仍去改已失效的状态
+	onUnmounted(() => {
+		if (dropdownTimer != 0) {
+			clearTimeout(dropdownTimer)
+			dropdownTimer = 0
+		}
+		if (hideTimer != 0) {
+			clearTimeout(hideTimer)
+			hideTimer = 0
+		}
+	})
 </script>
 
 <style>
@@ -72,5 +150,54 @@
 		/* 浅色渐变背景：让半透明胶囊 / 卡片能透出底下色彩，毛玻璃通透感才显现 */
 		background-color: #EEF3FB;
 		background-image: linear-gradient(to bottom right, #EAF1FB, #F3EAFB);
+	}
+
+	.dropdown-mask {
+		/* 遮罩：从导航栏底部铺到屏幕底部，轻微压暗内容，点击空白处收起面板 */
+		position: fixed;
+		top: 88px;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		z-index: 994;
+		background-color: rgba(15, 23, 42, 0.10);
+		/* 收起态：完全透明，展开时淡入 */
+		opacity: 0;
+		transition-property: opacity;
+		transition-duration: 0.22s;
+		transition-timing-function: ease-out;
+	}
+
+	.dropdown-mask.open {
+		opacity: 1;
+	}
+
+	.dropdown-panel {
+		/* 面板：固定紧贴导航栏底部，左右撑满，只留下方圆角，高度由内容决定 */
+		position: fixed;
+		top: 88px;
+		left: 0;
+		right: 0;
+		z-index: 995;
+		padding-top: 12px;
+		padding-bottom: 16px;
+		padding-left: 16px;
+		padding-right: 16px;
+		flex-direction: column;
+		background-color: #FFFFFF;
+		border-bottom-left-radius: 20px;
+		border-bottom-right-radius: 20px;
+		box-shadow: 0 12px 28px rgba(31, 38, 135, 0.16);
+		/* 收起态：透明 + 上移 10px；展开时淡入并下滑到原位 */
+		opacity: 0;
+		transform: translateY(-10px);
+		transition-property: opacity, transform;
+		transition-duration: 0.22s;
+		transition-timing-function: ease-out;
+	}
+
+	.dropdown-panel.open {
+		opacity: 1;
+		transform: translateY(0px);
 	}
 </style>

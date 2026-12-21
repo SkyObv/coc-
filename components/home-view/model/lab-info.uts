@@ -3,6 +3,7 @@
 
 import { UpgradeItem, applyHelperAssist, countUnfinished } from './upgrade-item.uts'
 import { LAB_SLOT_TOTAL } from './constants.uts'
+import { getUpgradeName } from './upgrade-catalog.uts'
 
 export class LabInfo {
 	busy : number        // 已占用的研究位（0 或 1，未完成的研究才占用）
@@ -10,9 +11,9 @@ export class LabInfo {
 	idle : number        // 空闲研究位
 	list : UpgradeItem[] // 正在研究的项目列表（不占建筑工人）
 
-	constructor(units : any[], siegeMachines : any[], spells : any[], ts : number, nowTs : number, helperLevel : number = 0, helperCooldown : number = 0) {
+	constructor(units : any[], siegeMachines : any[], spells : any[], ts : number, nowTs : number, helperLevel : number = 0, helperWorkdayRemain : number = 0) {
 		// helperLevel 是实验室助手的等级（0 = 没有帮手），带 helper 标记的研究项会被加速
-		this.list = collectLabUpgrading(units, siegeMachines, spells, ts, nowTs, helperLevel, helperCooldown)
+		this.list = collectLabUpgrading(units, siegeMachines, spells, ts, nowTs, helperLevel, helperWorkdayRemain)
 		this.total = LAB_SLOT_TOTAL
 		const busyCount = countUnfinished(this.list)
 		// 若数据里出现多项同时未完成，按上限 1 截断，避免出现 2/1 这类非法显示
@@ -23,16 +24,16 @@ export class LabInfo {
 
 // 实验室升级：只处理部队、攻城机器、法术这三张表，均不占用建筑工人
 // 判定同样只看 timer > 0；完成时间 = 数据 timestamp + timer
-function collectLabUpgrading(units : any[], siegeMachines : any[], spells : any[], ts : number, nowTs : number, helperLevel : number = 0, helperCooldown : number = 0) : UpgradeItem[] {
+function collectLabUpgrading(units : any[], siegeMachines : any[], spells : any[], ts : number, nowTs : number, helperLevel : number = 0, helperWorkdayRemain : number = 0) : UpgradeItem[] {
 	const list : UpgradeItem[] = []
-	appendLabItems(list, units, '部队', ts, nowTs, helperLevel, helperCooldown)
-	appendLabItems(list, siegeMachines, '攻城机器', ts, nowTs, helperLevel, helperCooldown)
-	appendLabItems(list, spells, '法术', ts, nowTs, helperLevel, helperCooldown)
+	appendLabItems(list, units, '部队', ts, nowTs, helperLevel, helperWorkdayRemain)
+	appendLabItems(list, siegeMachines, '攻城机器', ts, nowTs, helperLevel, helperWorkdayRemain)
+	appendLabItems(list, spells, '法术', ts, nowTs, helperLevel, helperWorkdayRemain)
 	return list
 }
 
 // 把实验室某一类研究项里 timer > 0 的记录追加进列表，一条 = 一个正在研究的项目
-function appendLabItems(list : UpgradeItem[], arr : any[], category : string, ts : number, nowTs : number, helperLevel : number = 0, helperCooldown : number = 0) {
+function appendLabItems(list : UpgradeItem[], arr : any[], category : string, ts : number, nowTs : number, helperLevel : number = 0, helperWorkdayRemain : number = 0) {
 	for (let i = 0; i < arr.length; i++) {
 		const u = arr[i] as any
 		const timer = u.timer as number
@@ -40,8 +41,9 @@ function appendLabItems(list : UpgradeItem[], arr : any[], category : string, ts
 			continue
 		}
 		const lvl = u.lvl != null ? u.lvl as number : 0
-		const item = new UpgradeItem(`${u.data}`, ts + timer, lvl, lvl + 1, nowTs, category)
-		applyHelperAssist(item, u, ts, helperLevel, helperCooldown, nowTs)
+		// 名称按 data id 去「实验室升级」表里查，查不到就用 id 本身
+		const item = new UpgradeItem(`${u.data}`, ts + timer, lvl, lvl + 1, nowTs, category, getUpgradeName(`${u.data}`))
+		applyHelperAssist(item, u, ts, helperLevel, helperWorkdayRemain, nowTs)
 		list.push(item)
 	}
 }

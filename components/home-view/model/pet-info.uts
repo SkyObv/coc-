@@ -3,6 +3,7 @@
 
 import { UpgradeItem, countUnfinished } from './upgrade-item.uts'
 import { PET_SLOT_TOTAL } from './constants.uts'
+import { getUpgradeName } from './upgrade-catalog.uts'
 
 export class PetInfo {
 	busy : number        // 已占用的升级位（0 或 1）
@@ -30,7 +31,8 @@ function collectPetUpgrading(pets : any[], ts : number, nowTs : number) : Upgrad
 			continue
 		}
 		const lvl = p.lvl != null ? p.lvl as number : 0
-		list.push(new UpgradeItem(`${p.data}`, ts + timer, lvl, lvl + 1, nowTs, '宠物'))
+		// 名称按 data id 去「宠物升级」表里查，查不到就用 id 本身
+		list.push(new UpgradeItem(`${p.data}`, ts + timer, lvl, lvl + 1, nowTs, '宠物', getUpgradeName(`${p.data}`)))
 	}
 	return list
 }

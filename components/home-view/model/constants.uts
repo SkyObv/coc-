@@ -19,6 +19,13 @@ export const DATA_HELPER_LAB : number = 124000001
 // 帮手每次协助的固定时长：1 小时（3600 秒），等级 N 表示这 1 小时推进 N 小时的工作量
 // 依据：一直指派数据里 helper_timer = 3589，正好是 3600 秒这一个协助段的剩余
 export const HELPER_SEGMENT_SEC : number = 3600
+// 官方规则：所有帮手共用一个 23 小时「工作日」，起点是本轮第一次指派帮手的时刻
+// 一个工作日里每个帮手只能工作 1 小时；工作日走完才进入下一轮
+// helpers[].helper_cooldown 就是「本工作日剩余秒数」（含正在进行的协助段），不是段后冷却时长
+export const HELPER_WORKDAY_SEC : number = 82800
+// 工作日内的「非协助时间」：23 小时工作日 - 1 小时协助 = 22 小时
+// 一直指派时每轮循环固定为「加速 1 小时 + 冷却 22 小时」，合计 23 小时
+export const HELPER_WORKDAY_COOL_SEC : number = HELPER_WORKDAY_SEC - HELPER_SEGMENT_SEC
 // 外推循环的段数上限：只是防止异常数据（如剩余时间被写成天文数字）把 while 拖死
 export const HELPER_MAX_CYCLES : number = 5000
 
@@ -26,3 +33,22 @@ export const HELPER_MAX_CYCLES : number = 5000
 // 实验室同时只能研究一项（多个实验室共享一个研究队列），宠物屋一次只能升一只宠物
 export const LAB_SLOT_TOTAL : number = 1
 export const PET_SLOT_TOTAL : number = 1
+
+// static/magic-boosts.json 的顶层分类名
+// 顶层这几个分类都是主世界（家乡）的配置，代码按分类名分别解析：
+//   增益物品     → 加速类物品规则（对象：物品名 → id / multiplier / targets），见 magic-boost.uts
+//   建筑工人升级 → 占建筑工人的升级项目名称表（数组：每项 id / name / img_path）
+//   实验室升级   → 实验室研究的项目名称表（数组，格式同上）
+//   宠物升级     → 宠物屋升级的项目名称表（数组，格式同上）
+// 三个「升级」分类结构一致，由 upgrade-catalog.uts 合并解析成一张 id → 名称表
+// 以后夜世界单独建表（独立配置或独立模块），不复用这张主世界名称表
+export const CATEGORY_BOOST : string = '增益物品'
+export const CATEGORY_BUILDER_UPGRADE : string = '建筑工人升级'
+export const CATEGORY_LAB_UPGRADE : string = '实验室升级'
+export const CATEGORY_PET_UPGRADE : string = '宠物升级'
+// 所有「升级项目名称表」分类：新增一类归属时，往这里加一个分类名即可
+export const UPGRADE_CATEGORIES : string[] = [
+	CATEGORY_BUILDER_UPGRADE,
+	CATEGORY_LAB_UPGRADE,
+	CATEGORY_PET_UPGRADE
+]

@@ -6,10 +6,11 @@
 // 因此数据放多久都不会出现"剩余时间不减少"或"过了完成时间还显示剩余时间"的问题
 
 import { formatDuration, formatFinishTime, pickFinishTs } from './format.uts'
-import { HELPER_MAX_CYCLES, HELPER_SEGMENT_SEC } from './constants.uts'
+import { HELPER_MAX_CYCLES, HELPER_SEGMENT_SEC, HELPER_WORKDAY_COOL_SEC, HELPER_WORKDAY_SEC } from './constants.uts'
 
 export class UpgradeItem {
-	id : string          // json 中对应对象的 data id（建筑、英雄、部队、法术等，后续可换成名称）
+	id : string          // json 中对应对象的 data id（建筑、英雄、部队、法术等）
+	name : string        // 显示名称：优先取名称表的中文名（主世界建筑表），表里没有则等于 id
 	category : string    // 分类文本：部队 / 攻城机器 / 法术 / 宠物；建筑与英雄升级为空字符串
 	finishTs : number    // 绝对完成时间（秒级时间戳 = 数据 timestamp + timer），唯一真相
 	fromLevel : number   // 升级前等级（json 中的当前等级）
@@ -22,8 +23,8 @@ export class UpgradeItem {
 	// ---- 帮手加速（只有带 helper 标记的升级项才有值）----
 	assisted : boolean          // 是否有帮手在协助（数据里出现 helper_recurrent / helper_timer）
 	assistSpeed : number        // 帮手等级 = 加速倍率（3 级表示 1 小时推进 3 小时）
-	assistRecurrent : boolean   // 是否「一直指派」（冷却结束自动继续协助）
-	assistCooldown : number     // 每段协助结束后的冷却时长（秒），来自 helpers 表的 helper_cooldown
+	assistRecurrent : boolean   // 是否「一直指派」（工作日结束后自动继续协助）
+	assistWorkdayEndTs : number // 本轮工作日结束的绝对时间（0 表示当前没有工作日，帮手可用）
 	assistActiveEndTs : number  // 本次加速段的结束时间（0 表示帮手当前不在加速段）
 	assistTag : string          // 页面徽标文字：加速 N 次 · 省 X / 一直指派 / 指派一次
 	assistSavedSec : number     // 帮手总共节省的秒数（原始完成时间 - 加速后完成时间）
@@ -38,8 +39,10 @@ export class UpgradeItem {
 	boostTag : string           // 页面徽标文字：研究浓汤 4倍速
 	effectiveFinishTs : number  // 最终生效的完成时间：三种来源里取最早的
 
-	constructor(id : string, finishTs : number, fromLevel : number, toLevel : number, nowTs : number, category : string = '') {
+	constructor(id : string, finishTs : number, fromLevel : number, toLevel : number, nowTs : number, category : string = '', name : string = '') {
 		this.id = id
+		// name 缺省时直接等于 id：名称表里查不到的建筑仍然有可显示的文字
+		this.name = name.length > 0 ? name : id
 		this.category = category
 		this.finishTs = finishTs
 		this.fromLevel = fromLevel
@@ -52,7 +55,7 @@ export class UpgradeItem {
 		this.assisted = false
 		this.assistSpeed = 0
 		this.assistRecurrent = false
-		this.assistCooldown = 0
+		this.assistWorkdayEndTs = 0
 		this.assistActiveEndTs = 0
 		this.assistTag = ''
 		this.assistSavedSec = 0
@@ -84,9 +87,9 @@ export class UpgradeItem {
 	}
 
 	// 帮手加速推算：升级本身由建筑工人 / 实验室按 1x 持续推进，帮手只在协助段内额外加速
-	// 协助段固定 1 小时（HELPER_SEGMENT_SEC），等级 N 表示这 1 小时推进 N 小时的工作量
-	// 一直指派时每段协助后进入 helper_cooldown 冷却（冷却期间仍按 1x 推进），冷却结束自动再加速
-	// 因此按「1x 推进 + 段内 N 倍」逐段模拟，直到剩余工作量归零，得到最终完成时间
+	// 官方规则：所有帮手共用一个 23 小时「工作日」，一个工作日里每个帮手只能工作 1 小时
+	// 因此节奏固定为「加速 1 小时 → 冷却 22 小时」，合计 23 小时一轮；一直指派才会进入下一轮
+	// 第一轮比较特殊：本轮工作日的剩余时间来自导出数据，冷却 = 工作日结束时刻 - 本段结束时刻
 	refreshAssist(nowTs : number) {
 		this.assistSavedSec = 0
 		this.assistFinishTs = 0
@@ -112,8 +115,13 @@ export class UpgradeItem {
 			return
 		}
 		const speed = this.assistSpeed
-		const cool = this.assistCooldown > 0 ? this.assistCooldown : 0
-		const segCap = HELPER_SEGMENT_SEC * speed
+		const seg = HELPER_SEGMENT_SEC
+		const segCap = seg * speed
+		const workdayEndTs = this.assistWorkdayEndTs
+		// 没有工作日信息时无法判断何时能再次加速，直接放弃外推（保持原始完成时间）
+		if (workdayEndTs <= 0) {
+			return
+		}
 		let cursor = nowTs
 		let finish = 0
 		let cycles = 0
@@ -131,7 +139,49 @@ export class UpgradeItem {
 				cycles = 1
 			}
 		}
-		// 后续循环：冷却（1x 推进）→ 协助段（N 倍推进），一直指派才会继续
+		// 本段结束到本轮工作日结束之间不能再加速：这段时间按 1x 推进
+		if (work > 0) {
+			if (workdayEndTs > cursor) {
+				const cool = workdayEndTs - cursor
+				if (work <= cool) {
+					finish = cursor + work
+					work = 0
+				} else {
+					work -= cool
+					cursor += cool
+				}
+			} else if (this.assistRecurrent) {
+				// 导出时工作日已经走完：一直指派会自动开新工作日，按 23 小时取模还原当前处在哪一段
+				let pos = (cursor - workdayEndTs) % HELPER_WORKDAY_SEC
+				if (pos < 0) {
+					pos = 0
+				}
+				if (pos < seg) {
+					// 正处在新一轮的协助段
+					const remainSeg = seg - pos
+					const cap = remainSeg * speed
+					cycles++
+					if (work <= cap) {
+						finish = cursor + Math.floor(work / speed)
+						work = 0
+					} else {
+						work -= cap
+						cursor += remainSeg
+					}
+				} else {
+					// 正处在新一轮的冷却段：先走到下一轮协助段开始
+					const coolRemain = HELPER_WORKDAY_SEC - pos
+					if (work <= coolRemain) {
+						finish = cursor + work
+						work = 0
+					} else {
+						work -= coolRemain
+						cursor += coolRemain
+					}
+				}
+			}
+		}
+		// 后续循环：工作日一轮接一轮，每轮固定「加速 1 小时 + 冷却 22 小时」
 		let guard = 0
 		while (work > 0 && guard < HELPER_MAX_CYCLES) {
 			guard++
@@ -141,15 +191,7 @@ export class UpgradeItem {
 				work = 0
 				break
 			}
-			// 冷却期：工人正常推进，work 与时间 1:1 消耗
-			if (work <= cool) {
-				finish = cursor + work
-				work = 0
-				break
-			}
-			work -= cool
-			cursor += cool
-			// 下一段协助：1 小时推进 N 小时工作量
+			// 协助段：1 小时推进 N 小时工作量
 			cycles++
 			if (work <= segCap) {
 				finish = cursor + Math.floor(work / speed)
@@ -157,7 +199,15 @@ export class UpgradeItem {
 				break
 			}
 			work -= segCap
-			cursor += HELPER_SEGMENT_SEC
+			cursor += seg
+			// 冷却段：22 小时，按 1x 推进
+			if (work <= HELPER_WORKDAY_COOL_SEC) {
+				finish = cursor + work
+				work = 0
+				break
+			}
+			work -= HELPER_WORKDAY_COOL_SEC
+			cursor += HELPER_WORKDAY_COOL_SEC
 		}
 		// 超过段数上限仍未收敛：放弃加速推算，保持原始完成时间，避免给出离谱预测
 		if (work > 0 || finish <= 0 || cycles <= 0) {
@@ -221,8 +271,9 @@ export function countUnfinished(list : UpgradeItem[]) : number {
 }
 
 // 给升级项挂上帮手加速信息：只有带 helper_recurrent / helper_timer 标记的记录才受帮手加速
-// helperLevel 为帮手等级（0 表示没有该帮手，直接跳过）；helperCooldown 为每段后的冷却秒数
-export function applyHelperAssist(item : UpgradeItem, rec : any, ts : number, helperLevel : number, helperCooldown : number, nowTs : number) {
+// helperLevel 为帮手等级（0 表示没有该帮手，直接跳过）
+// helperWorkdayRemain 为本轮工作日剩余秒数（helpers 表的 helper_cooldown，0 表示当前没有工作日）
+export function applyHelperAssist(item : UpgradeItem, rec : any, ts : number, helperLevel : number, helperWorkdayRemain : number, nowTs : number) {
 	if (helperLevel <= 0) {
 		return
 	}
@@ -235,7 +286,7 @@ export function applyHelperAssist(item : UpgradeItem, rec : any, ts : number, he
 	item.assisted = true
 	item.assistSpeed = helperLevel
 	item.assistRecurrent = recurrent
-	item.assistCooldown = helperCooldown > 0 ? helperCooldown : 0
+	item.assistWorkdayEndTs = helperWorkdayRemain > 0 ? ts + helperWorkdayRemain : 0
 	item.assistActiveEndTs = hasTimer ? ts + timer : 0
 	// 字段填好后再算一次，保证加速完成时间立刻生效
 	item.refresh(nowTs)

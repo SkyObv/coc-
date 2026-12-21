@@ -1,0 +1,81 @@
+// 村庄名称：玩家手动编辑的显示名，默认就是玩家标签（id）
+// 只存在本机（uni 本地存储），不写回 json 文件：
+//   - 同步数据会整文件覆盖 json，写进 json 的名字会被抹掉
+//   - 名字是纯展示信息，污染游戏导出的原始数据没有意义
+//
+// 存储方式：一个村庄一条记录，键为「前缀 + 村庄唯一键」，值为名字字符串
+// 不用一张大表（JSON 字符串）的原因：单条读写不需要序列化，删除村庄时直接 removeStorageSync 即可，
+// 也不会有「表被写坏后所有名字一起丢失」的风险
+//
+// 村庄唯一键沿用 village-select.uts 的 villageKey 规则：优先磁盘文件名，没有文件名时退回 tag
+
+import { villageKey } from './village-select.uts'
+import { HomeDate } from './model/home-date.uts'
+
+// 本地存储键前缀：后面拼接村庄唯一键，例如 coc_village_name_QYPLRQL89
+const STORAGE_PREFIX : string = 'coc_village_name_'
+
+// 名字长度上限：超出时截断，避免极端长文本撑破卡片与下拉条目
+const MAX_LENGTH : number = 20
+
+// 拼接某个村庄在本地存储里的键
+function storageKeyOf(key : string) : string {
+	return STORAGE_PREFIX + key
+}
+
+// 取某个村庄的显示名：没编辑过时返回 fallback（调用方传 id，即玩家标签）
+export function villageNameOf(key : string, fallback : string) : string {
+	try {
+		const v = uni.getStorageSync(storageKeyOf(key))
+		if (v != null) {
+			const s = v as string
+			if (s.length > 0) {
+				return s
+			}
+		}
+	} catch (e) {
+		console.log('读取村庄名称失败', key)
+	}
+	return fallback
+}
+
+// 保存村庄名称：先 trim，空名与原名相同都直接返回 false（调用方据此跳过刷新）
+export function setVillageName(key : string, name : string) : boolean {
+	if (key.length == 0) {
+		return false
+	}
+	let s = name.trim()
+	if (s.length == 0) {
+		return false
+	}
+	if (s.length > MAX_LENGTH) {
+		s = s.substring(0, MAX_LENGTH)
+	}
+	if (s == villageNameOf(key, '')) {
+		return false
+	}
+	try {
+		uni.setStorageSync(storageKeyOf(key), s)
+		return true
+	} catch (e) {
+		console.log('保存村庄名称失败', key)
+		return false
+	}
+}
+
+// 删除村庄时清理它的名字，避免删掉的村庄名一直留在本地存储里
+export function removeVillageName(key : string) {
+	if (key.length == 0) {
+		return
+	}
+	try {
+		uni.removeStorageSync(storageKeyOf(key))
+	} catch (e) {
+		console.log('清理村庄名称失败', key)
+	}
+}
+
+// 按卡片对象取名字：统一用 villageKey 定位，首页与选择器都走这里，避免两边规则不一致
+export function nameOf(item : HomeDate) : string {
+	return villageNameOf(villageKey(item), item.id)
+}

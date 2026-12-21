@@ -1,22 +1,67 @@
 <template>
 	<!--
-		顶部导航栏（占位，暂不放内容）
+		顶部导航栏
 		- 高度 88px：上方 44px 为状态栏区域，下方 44px 为导航内容区
 		- 占据正常文档流，页面内容从它下方开始，无需额外占位
+		- 右侧箭头按钮只负责上报展开 / 收起请求（受控），下拉面板由页面渲染
+		- 面板不放在本组件里：本组件高度固定 88px，超出范围的子元素在 App 端会被父容器裁剪
 	-->
-	<view class="nav-bar">
+	<view class="nav-bar" :class="{ 'nav-bar-open': expanded }">
 		<view class="nav-content">
-			<slot></slot>
+			<view class="nav-center">
+				<slot></slot>
+			</view>
+			<!-- 下拉箭头：点击展开 / 收起；展开时箭头翻转并带浅色底 -->
+			<view class="nav-arrow" :class="{ 'nav-arrow-active': expanded }" @click="toggle">
+				<view class="nav-arrow-icon" :class="{ 'nav-arrow-icon-active': expanded }"></view>
+			</view>
 		</view>
 	</view>
 </template>
 
 <script setup lang="uts">
-	// 纯展示组件，无需逻辑
+	import { watch } from 'vue'
+
+	const props = defineProps({
+		// 当前选中的 tab：切换 tab 时自动收起下拉面板，避免面板停留在其它页面上
+		active: {
+			type: String,
+			default: 'home'
+		},
+		// 下拉面板是否展开：受控状态，由父组件持有，本组件只负责上报期望值
+		expanded: {
+			type: Boolean,
+			default: false
+		}
+	})
+
+	const emit = defineEmits(['toggle', 'close'])
+
+	// 点击箭头：只上报「切换一下」，不带参数，避免布尔参数在事件桥接上出问题
+	const toggle = () => {
+		emit('toggle')
+	}
+
+	// 请求收起面板（切换 tab 时调用）
+	const close = () => {
+		if (!props.expanded) {
+			return
+		}
+		emit('close')
+	}
+
+	// 切换 tab 时收起：面板内容属于首页，切到其它 tab 不该继续挂着
+	watch(() => props.active, () => {
+		close()
+	})
 </script>
 
 <style>
 	.nav-bar {
+		/* 相对定位：给内部箭头提供定位基准 */
+		position: relative;
+		/* 层级高于页面内容：页面级下拉面板盖上来时，导航栏仍显示在最上层 */
+		z-index: 996;
 		height: 88px;
 		/* 不透明纯白背景 + 底部发丝分隔线 */
 		background-color: #FFFFFF;
@@ -25,12 +70,67 @@
 		border-bottom-color: rgba(0, 0, 0, 0.06);
 	}
 
+	.nav-bar-open {
+		/* 展开时补一层柔和阴影，让导航栏与面板看起来是一体的下拉层 */
+		box-shadow: 0 8px 24px rgba(31, 38, 135, 0.10);
+	}
+
 	.nav-content {
 		/* 避开状态栏区域，内容在下方 44px 内垂直居中 */
+		position: relative;
 		height: 44px;
 		margin-top: 44px;
 		flex-direction: row;
 		align-items: center;
 		justify-content: center;
 	}
+
+	.nav-center {
+		/* 撑满整行并居中插槽内容；箭头绝对定位，不影响内容的水平居中 */
+		flex: 1;
+		flex-direction: row;
+		align-items: center;
+		justify-content: center;
+	}
+
+	.nav-arrow {
+		/* 右侧箭头按钮：固定 32x32 热区，便于点按 */
+		position: absolute;
+		right: 12px;
+		top: 6px;
+		width: 32px;
+		height: 32px;
+		border-radius: 16px;
+		align-items: center;
+		justify-content: center;
+		background-color: transparent;
+		transition-property: background-color;
+		transition-duration: 0.2s;
+	}
+
+	.nav-arrow-active {
+		/* 展开时按钮带浅靛紫底，形成按下状态反馈 */
+		background-color: rgba(79, 70, 229, 0.10);
+	}
+
+	.nav-arrow-icon {
+		/* 用「右 + 下」两条边框旋转成箭头：45° 时向下，225° 时向上 */
+		width: 8px;
+		height: 8px;
+		border-right-width: 2px;
+		border-right-style: solid;
+		border-right-color: #374151;
+		border-bottom-width: 2px;
+		border-bottom-style: solid;
+		border-bottom-color: #374151;
+		transform: rotate(45deg);
+		transition-property: transform;
+		transition-duration: 0.22s;
+		transition-timing-function: ease-out;
+	}
+
+	.nav-arrow-icon-active {
+		transform: rotate(225deg);
+	}
+
 </style>

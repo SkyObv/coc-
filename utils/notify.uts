@@ -102,7 +102,9 @@ function appendDesired(list : NotifyPendingItem[], playerTag : string, kind : st
     if (at <= nowMs + 2000) {
       continue
     }
-    const detail = up.category.length > 0 ? `${up.category}：${up.id} ${up.levelText}` : `${up.id} ${up.levelText}`
+    // 文案用 up.name：建筑在名称表里查到就显示中文名，查不到时 name 等于 id
+    // key 里仍用 up.id：id 是稳定的身份标识，改名称表里的中文名不会导致重复提醒
+    const detail = up.category.length > 0 ? `${up.category}：${up.name} ${up.levelText}` : `${up.name} ${up.levelText}`
     const item : NotifyPendingItem = {
       key: buildKey(playerTag, kind, up),
       triggerAtMs: at,

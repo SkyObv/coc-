@@ -1,23 +1,25 @@
-// 魔法物品（static/magic-boosts.json）
-// 一条规则对应玩家 json 里 boosts 的一个键，例如：
-//   lab_boost       → 研究药水（魔法药水，加速实验室，1 小时推进 24 小时）
-//   lab_consumable  → 研究浓汤（魔法零食，加速实验室 + 宠物小屋，1 小时推进 4 小时）
+// 增益物品规则（static/magic-boosts.json 中的「增益物品」分类，属于主世界配置）
+// 该分类是一张「物品表」：键是物品名，物品里的 id 就是玩家 json 中 boosts 的字段名，代码靠 id 查找：
+//   id = lab_boost       → 研究药水（加速实验室，1 小时推进 24 小时）
+//   id = lab_consumable  → 研究浓汤（加速实验室 + 宠物小屋，1 小时推进 4 小时）
 // targets 取值：lab 实验室 / pet 宠物小屋 / builder 建筑工人升级 / hero 英雄升级
-// 兼容中文写法（实验室 / 宠物小屋 / 建筑工人 / 英雄），后续新增物品只改 json 即可
+// 兼容中文写法（实验室 / 宠物小屋 / 建筑工人 / 英雄）
+// 以后新增加速类物品只需在「增益物品」分类下追加一条，代码不用动
 
 import magicBoostConfig from '@/static/magic-boosts.json'
 import { UpgradeItem } from './upgrade-item.uts'
+import { CATEGORY_BOOST } from './constants.uts'
 
 export class MagicBoostRule {
-	key : string        // boosts 里的字段名
+	id : string         // 物品 id，同时也是 boosts 里的字段名，代码用它查找
 	name : string       // 物品名称，用于页面徽标
-	category : string   // 分类：魔法药水 / 魔法零食
+	category : string   // 所属分类，如「增益物品」
 	duration : number   // 单次增益时长（秒），仅作说明，实际剩余时长以 boosts 值为准
 	multiplier : number // 加速倍数（总速）
 	targets : string[]  // 加速目标
 
-	constructor(key : string, name : string, category : string, duration : number, multiplier : number, targets : string[]) {
-		this.key = key
+	constructor(id : string, name : string, category : string, duration : number, multiplier : number, targets : string[]) {
+		this.id = id
 		this.name = name
 		this.category = category
 		this.duration = duration
@@ -26,63 +28,84 @@ export class MagicBoostRule {
 	}
 }
 
-// 解析后的规则与忽略键：模块加载时从配置文件读入，之后只读
+// 全部规则（按配置顺序）与 id 查找表（O(1) 命中，重复 id 会被拦截）
 const magicBoostRules : MagicBoostRule[] = []
+const magicBoostRuleById : Map<string, MagicBoostRule> = new Map<string, MagicBoostRule>()
 const magicBoostIgnore : string[] = []
-// 已提示过的未知增益键：避免每分钟刷新时重复打日志
+// 已提示过的未知增益字段：避免每分钟刷新时重复打日志
 const magicBoostWarned : string[] = []
 
-// 解析配置文件：items 为物品规则，ignore 为「不是升级加速」的 boosts 字段（如时钟塔冷却）
+// 解析单条物品：分类名 + 物品名（作为键）+ 物品内容
+// id 与 name 都允许缺省：缺 id 时用物品名当 id，缺 name 时用物品名当显示名
+function parseMagicBoostItem(category : string, itemName : string, rawItem : any) {
+	if (rawItem == null) {
+		console.log(`增益物品「${itemName}」配置为空，已跳过`)
+		return
+	}
+	const idRaw = rawItem['id'] as string | null
+	const id = idRaw != null && idRaw.length > 0 ? idRaw : itemName
+	const nameRaw = rawItem['name'] as string | null
+	const name = nameRaw != null && nameRaw.length > 0 ? nameRaw : itemName
+	const multiplier = rawItem['multiplier'] as number
+	if (multiplier == null || multiplier <= 1) {
+		console.log(`增益物品「${name}」的加速倍数无效，已跳过`)
+		return
+	}
+	const duration = rawItem['duration'] != null ? rawItem['duration'] as number : 0
+	const targetArr = rawItem['targets'] as any[] | null
+	const targets : string[] = []
+	if (targetArr != null) {
+		for (let i = 0; i < targetArr.length; i++) {
+			const t = targetArr[i] as string
+			if (t != null && t.length > 0) {
+				targets.push(t)
+			}
+		}
+	}
+	if (targets.length == 0) {
+		console.log(`增益物品「${name}」没有配置加速目标，已跳过`)
+		return
+	}
+	if (magicBoostRuleById.has(id)) {
+		console.log(`增益物品「${name}」的 id ${id} 与已有物品重复，已跳过`)
+		return
+	}
+	const rule = new MagicBoostRule(id, name, category, duration, multiplier, targets)
+	magicBoostRules.push(rule)
+	magicBoostRuleById.set(id, rule)
+}
+
+// 解析整份配置：只处理「增益物品」这一个分类（主世界）
+// ignore 是根节点的忽略名单（不是升级加速的字段，如夜世界时钟塔冷却）
+// 其它分类（建筑工人升级 / 实验室升级 / 宠物升级）字段结构不同，由 upgrade-catalog.uts 解析，这里不碰
 function parseMagicBoostConfig(raw : any) {
 	if (raw == null) {
 		return
 	}
-	const ignoreArr = raw['ignore']
+	const ignoreArr = raw['ignore'] as any[] | null
 	if (ignoreArr != null) {
-		const arr = ignoreArr as any[]
-		for (let i = 0; i < arr.length; i++) {
-			const k = arr[i] as string
+		for (let i = 0; i < ignoreArr.length; i++) {
+			const k = ignoreArr[i] as string
 			if (k != null && k.length > 0) {
 				magicBoostIgnore.push(k)
 			}
 		}
 	}
-	const itemsArr = raw['items']
-	if (itemsArr == null) {
+	const catValue = raw[CATEGORY_BOOST]
+	if (catValue == null) {
 		return
 	}
-	const items = itemsArr as any[]
-	for (let i = 0; i < items.length; i++) {
-		const it = items[i] as any
-		const key = it['key'] as string | null
-		const name = it['name'] as string | null
-		const multiplier = it['multiplier'] as number
-		if (key == null || key.length == 0) {
-			console.log('魔法物品配置缺少 key，已跳过一条')
-			continue
-		}
-		if (multiplier == null || multiplier <= 1) {
-			console.log(`魔法物品「${name}」的加速倍数无效，已跳过`)
-			continue
-		}
-		const category = it['category'] != null ? it['category'] as string : ''
-		const duration = it['duration'] != null ? it['duration'] as number : 0
-		const targetArr = it['targets'] as any[] | null
-		const targets : string[] = []
-		if (targetArr != null) {
-			for (let j = 0; j < targetArr.length; j++) {
-				const t = targetArr[j] as string
-				if (t != null && t.length > 0) {
-					targets.push(t)
-				}
-			}
-		}
-		if (targets.length == 0) {
-			console.log(`魔法物品「${name}」没有配置加速目标，已跳过`)
-			continue
-		}
-		magicBoostRules.push(new MagicBoostRule(key, name != null ? name : key, category, duration, multiplier, targets))
+	const itemNames = UTSJSONObject.keys(catValue as UTSJSONObject)
+	for (let i = 0; i < itemNames.length; i++) {
+		const itemName = itemNames[i]
+		parseMagicBoostItem(CATEGORY_BOOST, itemName, catValue[itemName])
 	}
+}
+
+// 按 id 查规则：id 就是 boosts 的字段名，查不到返回 null
+export function getMagicBoostRuleById(id : string) : MagicBoostRule | null {
+	const rule = magicBoostRuleById.get(id)
+	return rule != null ? rule : null
 }
 
 // 目标名称归一：英文 id 与中文写法都接受
@@ -98,20 +121,10 @@ function isBuilderTarget(t : string) : boolean {
 	return t == 'builder' || t == 'hero' || t == '建筑工人' || t == '英雄'
 }
 
-// 配置里是否已有这个 boosts 键
-function isConfiguredBoostKey(key : string) : boolean {
-	for (let i = 0; i < magicBoostRules.length; i++) {
-		if (magicBoostRules[i].key == key) {
-			return true
-		}
-	}
-	return false
-}
-
 // 是否在忽略名单里
-function isIgnoredBoostKey(key : string) : boolean {
+function isIgnoredBoostId(id : string) : boolean {
 	for (let i = 0; i < magicBoostIgnore.length; i++) {
-		if (magicBoostIgnore[i] == key) {
+		if (magicBoostIgnore[i] == id) {
 			return true
 		}
 	}
@@ -125,15 +138,15 @@ function applyBoostToList(list : UpgradeItem[], rule : MagicBoostRule, boostEndT
 	}
 }
 
-// 应用 boosts 里的全部魔法物品增益：
-// 命中配置的物品套用到对应目标；没见过的增益键跳过并提示一次，不影响现有推算
+// 应用 boosts 里的全部增益物品：
+// 按 id 命中配置的物品套用到对应目标；没见过的字段跳过并提示一次，不影响现有推算
 export function applyMagicBoostsTo(builderList : UpgradeItem[], labList : UpgradeItem[], petList : UpgradeItem[], boosts : any, ts : number, nowTs : number) {
 	if (boosts == null) {
 		return
 	}
 	for (let i = 0; i < magicBoostRules.length; i++) {
 		const rule = magicBoostRules[i]
-		const remain = boosts[rule.key] as number
+		const remain = boosts[rule.id] as number
 		if (remain == null || remain <= 0) {
 			continue
 		}
@@ -150,7 +163,7 @@ export function applyMagicBoostsTo(builderList : UpgradeItem[], labList : Upgrad
 			} else if (isBuilderTarget(t)) {
 				toBuilder = true
 			} else {
-				console.log(`魔法物品「${rule.name}」配置了未知的加速目标 ${t}，已跳过`)
+				console.log(`增益物品「${rule.name}」配置了未知的加速目标 ${t}，已跳过`)
 			}
 		}
 		if (toBuilder) {
@@ -164,15 +177,15 @@ export function applyMagicBoostsTo(builderList : UpgradeItem[], labList : Upgrad
 		}
 	}
 	// 未配置的 boosts 字段：跳过并提示，用户补充到 json 后即可自动参与计算
-	const keys = UTSJSONObject.keys(boosts as UTSJSONObject)
-	for (let i = 0; i < keys.length; i++) {
-		const key = keys[i]
-		if (isConfiguredBoostKey(key) || isIgnoredBoostKey(key)) {
+	const ids = UTSJSONObject.keys(boosts as UTSJSONObject)
+	for (let i = 0; i < ids.length; i++) {
+		const id = ids[i]
+		if (magicBoostRuleById.has(id) || isIgnoredBoostId(id)) {
 			continue
 		}
 		let warned = false
 		for (let j = 0; j < magicBoostWarned.length; j++) {
-			if (magicBoostWarned[j] == key) {
+			if (magicBoostWarned[j] == id) {
 				warned = true
 				break
 			}
@@ -180,8 +193,8 @@ export function applyMagicBoostsTo(builderList : UpgradeItem[], labList : Upgrad
 		if (warned) {
 			continue
 		}
-		magicBoostWarned.push(key)
-		console.log(`遇到未配置的加速增益 ${key}，已跳过；如需计算请在 static/magic-boosts.json 中补充`)
+		magicBoostWarned.push(id)
+		console.log(`遇到未配置的增益字段 ${id}，已跳过；如需计算请在 static/magic-boosts.json 中补充`)
 	}
 }
 

@@ -1,0 +1,72 @@
+// 首页当前选中的村庄
+// 首页从「一次显示所有村庄」改成「只显示一个村庄」，这里维护选中项，并做本地持久化：
+// 下次打开应用时仍然显示上次看过的村庄，不用重新选
+//
+// 选中键沿用卡片唯一键：优先磁盘文件名（同一个 tag 被导入多次时文件名仍不同），
+// 没有文件名时退回 tag，与 home-view 里原来的 cardKey 规则一致
+
+import { ref } from 'vue'
+import { HomeDate } from './model/home-date.uts'
+
+// 本地存储的键名：只存选中村庄的键，值是一个短字符串
+const STORAGE_KEY : string = 'coc_selected_village'
+
+// 当前选中村庄的键；空字符串表示还没选过，首页会自动回退到列表第一个
+export const selectedKey = ref<string>('')
+
+// 是否已尝试从本地读取过：避免每次渲染都读一次存储
+let loaded = false
+
+// 村庄唯一键：优先用磁盘文件名，没有文件名时退回 tag
+export function villageKey(item : HomeDate) : string {
+	return item.fileName.length > 0 ? item.fileName : item.id
+}
+
+// 首次使用时从本地存储恢复选中项（没有记录时保持空字符串）
+export function ensureSelectedKey() {
+	if (loaded) {
+		return
+	}
+	loaded = true
+	try {
+		const v = uni.getStorageSync(STORAGE_KEY)
+		if (v != null) {
+			const s = v as string
+			if (s.length > 0) {
+				selectedKey.value = s
+			}
+		}
+	} catch (e) {
+		console.log('读取选中村庄失败')
+	}
+}
+
+// 切换选中村庄：更新响应式状态并写入本地存储
+export function selectVillage(key : string) {
+	if (key.length == 0) {
+		return
+	}
+	selectedKey.value = key
+	try {
+		uni.setStorageSync(STORAGE_KEY, key)
+	} catch (e) {
+		console.log('保存选中村庄失败', key)
+	}
+}
+
+// 实际生效的选中键：选中项在列表里找不到时（首次使用 / 村庄已被删除）回退到第一个
+// 首页与选择器都用它判断「当前是哪个村庄」，避免选中键失效后两边显示不一致
+export function effectiveSelectedKey(list : HomeDate[]) : string {
+	if (list.length == 0) {
+		return ''
+	}
+	const key = selectedKey.value
+	if (key.length > 0) {
+		for (let i = 0; i < list.length; i++) {
+			if (villageKey(list[i]) == key) {
+				return key
+			}
+		}
+	}
+	return villageKey(list[0])
+}

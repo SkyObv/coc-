@@ -5,7 +5,7 @@
 import { BuilderInfo, readTownHallLevel } from './builder-info.uts'
 import { LabInfo } from './lab-info.uts'
 import { PetInfo } from './pet-info.uts'
-import { HelperInfo, collectHelpers, helperCooldownOf, helperLevelOf } from './helper-info.uts'
+import { HelperInfo, collectHelpers, helperLevelOf, helperWorkdayRemainOf } from './helper-info.uts'
 import { applyMagicBoostsTo } from './magic-boost.uts'
 import { DATA_HELPER_BUILDER, DATA_HELPER_LAB } from './constants.uts'
 import { asArray, formatTime } from './format.uts'
@@ -13,7 +13,7 @@ import { asArray, formatTime } from './format.uts'
 export class HomeDate {
 	id : string            // 玩家标签，即 JSON 中的 tag，如 #QYPLRQL89（唯一 id）
 	fileName : string      // 该数据对应的磁盘文件名（如 textdate.json），删除文件时必须用它
-	name : string | null   // 名字，可空，留给后续手动编辑
+	name : string          // 显示名：玩家可手动编辑，未编辑时等于 id（玩家标签）
 	updatetime : string    // 更新时间（可读格式，由 timestamp 转换）
 	townHallLevel : number // 大本营等级（本数），0 表示数据里没有大本营记录
 	builder : BuilderInfo  // 建筑工人
@@ -22,10 +22,11 @@ export class HomeDate {
 	helpers : HelperInfo[] // 帮手小屋：建筑工人学徒 + 实验室助手
 	helperReady : number   // 当前可立即指派的帮手数量，折叠态用它显示「可用 n/2」
 
-	constructor(id : string, fileName : string, updatetime : string, townHallLevel : number, builder : BuilderInfo, lab : LabInfo, pet : PetInfo, helpers : HelperInfo[], name : string | null = null) {
+	constructor(id : string, fileName : string, updatetime : string, townHallLevel : number, builder : BuilderInfo, lab : LabInfo, pet : PetInfo, helpers : HelperInfo[], name : string = '') {
 		this.id = id
 		this.fileName = fileName
-		this.name = name
+		// 没有传入名字（未编辑过）时默认用玩家标签，保证 name 永远是可显示的非空字符串
+		this.name = name.length > 0 ? name : id
 		this.updatetime = updatetime
 		this.townHallLevel = townHallLevel
 		this.builder = builder
@@ -56,18 +57,20 @@ export function buildHomeDate(obj : any, nowTs : number) : HomeDate {
 	const spells = asArray(obj.spells)
 	// 宠物数据：宠物在宠物屋升级，与实验室、建筑工人都互不影响
 	const pets = asArray(obj.pets)
-	// 帮手小屋：先解析帮手，取出两个帮手的等级与冷却，再交给建筑工人 / 实验室用于加速推算
-	const helpers = collectHelpers(obj, ts, nowTs, buildings, heroes, units, siegeMachines, spells)
+	// 帮手小屋：先取出两个帮手的等级与本轮工作日剩余，交给建筑工人 / 实验室用于加速推算
 	const rawHelpers = asArray(obj.helpers)
 	const builderHelperLevel = helperLevelOf(rawHelpers, DATA_HELPER_BUILDER)
 	const labHelperLevel = helperLevelOf(rawHelpers, DATA_HELPER_LAB)
-	const builderHelperCooldown = helperCooldownOf(rawHelpers, DATA_HELPER_BUILDER)
-	const labHelperCooldown = helperCooldownOf(rawHelpers, DATA_HELPER_LAB)
-	const builder = new BuilderInfo(buildings, heroes, ts, nowTs, builderHelperLevel, builderHelperCooldown)
-	const lab = new LabInfo(units, siegeMachines, spells, ts, nowTs, labHelperLevel, labHelperCooldown)
+	const builderHelperWorkday = helperWorkdayRemainOf(rawHelpers, DATA_HELPER_BUILDER)
+	const labHelperWorkday = helperWorkdayRemainOf(rawHelpers, DATA_HELPER_LAB)
+	const builder = new BuilderInfo(buildings, heroes, ts, nowTs, builderHelperLevel, builderHelperWorkday)
+	const lab = new LabInfo(units, siegeMachines, spells, ts, nowTs, labHelperLevel, labHelperWorkday)
 	const pet = new PetInfo(pets, ts, nowTs)
 	// 魔法物品增益（研究药水 / 研究浓汤等）：按 static/magic-boosts.json 的规则套到对应目标
 	applyMagicBoostsTo(builder.list, lab.list, pet.list, obj.boosts, ts, nowTs)
+	// 帮手状态最后算：一直指派时「工作日结束即继续加速」要用到目标的真实完成时间，
+	// 而该时间已经包含帮手加速与魔法物品增益，所以必须等上面两步都完成
+	const helpers = collectHelpers(obj, ts, nowTs, buildings, heroes, units, siegeMachines, spells, builder.list, lab.list)
 	return new HomeDate(
 		tag,
 		fileName,

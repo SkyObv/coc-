@@ -10,20 +10,20 @@
 			<text class="sync-text">同步数据</text>
 		</view>
 		
-		<!-- 玩家数据卡片列表：有几个数据文件就渲染几张 -->
-		<page-container v-for="(item, index) in homeList" :key="index">
+		<!-- 村庄数据卡片：只渲染当前选中的那个村庄，其余村庄在顶部下拉面板里切换 -->
+		<page-container v-for="(item, index) in visibleList" :key="index">
 			<view class="card-row">
 				<view class="card-id-row">
-					<text class="card-id">{{ item.id }}</text>
+					<text class="card-id">{{ item.name }}</text>
 					<!-- 大本营等级：升级中时取的是当前等级（json 的 lvl 本身即当前等级），不显示升级后的等级 -->
 					<view class="card-th" v-if="item.townHallLevel > 0">
 						<text class="card-th-text">{{ item.townHallLevel }}本</text>
 					</view>
 				</view>
 				<view class="card-actions">
-					<!-- 折叠按钮：折叠后只保留三个栏目的空闲状态，隐藏升级明细 -->
-					<view class="card-toggle" @click="onToggle(item)">
-						<text class="card-toggle-text">{{ isCollapsed(item) ? '展开' : '收起' }}</text>
+					<!-- 改名按钮：弹出输入框，改的是本机保存的显示名，不改 json 文件 -->
+					<view class="card-rename" @click="onRename(item)">
+						<text class="card-rename-text">改名</text>
 					</view>
 					<!-- 删除按钮：确认后删除该卡片对应的 json 文件并刷新列表 -->
 					<view class="card-delete" @click="onDelete(item)">
@@ -32,27 +32,7 @@
 				</view>
 			</view>
 			<text class="card-time">更新于 {{ item.updatetime }}</text>
-			<!-- 折叠态：只显示建筑工人 / 实验室 / 宠物屋 / 帮手的空闲状态，便于多村庄快速扫一眼 -->
-			<view class="card-summary" v-if="isCollapsed(item)">
-				<view class="summary-chip">
-					<text class="summary-label">建筑工人</text>
-					<text class="summary-num" :class="{ idle: item.builder.idle > 0 }">空闲 {{ item.builder.idle }}/{{ item.builder.total }}</text>
-				</view>
-				<view class="summary-chip">
-					<text class="summary-label">实验室</text>
-					<text class="summary-num" :class="{ idle: item.lab.idle > 0 }">空闲 {{ item.lab.idle }}/{{ item.lab.total }}</text>
-				</view>
-				<view class="summary-chip">
-					<text class="summary-label">宠物屋</text>
-					<text class="summary-num" :class="{ idle: item.pet.idle > 0 }">空闲 {{ item.pet.idle }}/{{ item.pet.total }}</text>
-				</view>
-				<view class="summary-chip summary-chip-last">
-					<text class="summary-label">帮手</text>
-					<text class="summary-num" :class="{ idle: item.helperReady > 0 }">可用 {{ item.helperReady }}/{{ item.helpers.length }}</text>
-				</view>
-			</view>
-			<!-- 展开态：完整升级明细 -->
-			<view class="card-detail" v-else>
+			<view class="card-detail">
 				<!-- 主世界建筑工人：工作中数量 / 总数量 -->
 				<view class="card-builders">
 					<image class="card-builders-icon" src="/static/lconic/建筑工人图标.jpg"></image>
@@ -70,7 +50,7 @@
 				<view class="upgrade-list">
 					<view class="upgrade-item" :class="{ done: up.finished }" v-for="(up, upIndex) in item.builder.list" :key="upIndex">
 						<view class="upgrade-left">
-							<text class="upgrade-id">{{ up.id }}</text>
+							<text class="upgrade-name">{{ up.name }}</text>
 							<text class="upgrade-level">{{ up.levelText }}</text>
 							<!-- 帮手徽标：加速 N 次 · 省 X；推算不出时退化为一直指派 / 指派一次 -->
 							<view class="assist-tag" v-if="up.assisted">
@@ -96,7 +76,7 @@
 				<view class="upgrade-list">
 					<view class="upgrade-item" :class="{ done: up.finished }" v-for="(up, upIndex) in item.lab.list" :key="upIndex">
 						<view class="upgrade-left">
-							<text class="upgrade-id">{{ up.id }}</text>
+							<text class="upgrade-name">{{ up.name }}</text>
 							<text class="upgrade-level">{{ up.levelText }}</text>
 							<!-- 实验室助手的加速徽标 -->
 							<view class="assist-tag" v-if="up.assisted">
@@ -126,7 +106,7 @@
 				<view class="upgrade-list">
 					<view class="upgrade-item" :class="{ done: up.finished }" v-for="(up, upIndex) in item.pet.list" :key="upIndex">
 						<view class="upgrade-left">
-							<text class="upgrade-id">{{ up.id }}</text>
+							<text class="upgrade-name">{{ up.name }}</text>
 							<text class="upgrade-level">{{ up.levelText }}</text>
 							<!-- 魔法物品加速徽标：研究浓汤会同时加速宠物小屋 -->
 							<view class="boost-tag" v-if="up.boosted">
@@ -181,8 +161,11 @@
 </template>
 
 <script setup lang="uts">
-	import { homeList, loadHomeDate } from '@/components/home-view/homedate.uts'
+	import { computed } from 'vue'
+	import { homeList, loadHomeDate, rebuildList } from '@/components/home-view/homedate.uts'
 	import { HomeDate } from '@/components/home-view/model/home-date.uts'
+	import { villageKey, ensureSelectedKey, effectiveSelectedKey } from '@/components/home-view/village-select.uts'
+	import { setVillageName, removeVillageName } from '@/components/home-view/village-name.uts'
 	import { DATA_DIR, getDataFilePath } from '@/utils/userdata.uts'
 	
 	defineProps({
@@ -199,29 +182,27 @@
 		emit('scroll')
 	}
 
-	// 折叠状态：按卡片唯一键记录，折叠后只显示三个栏目的空闲状态
-	// 不放 HomeDate 字段里：HomeDate 每分钟被 rebuildList 重建一次，状态会被重置
-	const collapsedKeys = ref<string[]>([])
+	// 首次进入时恢复上次选中的村庄（没有记录时保持空，下面会自动回退到第一个）
+	ensureSelectedKey()
 
-	// 卡片唯一键：优先用磁盘文件名（同一个 tag 被导入多次时文件名仍不同），没有文件名时退回 tag
-	const cardKey = (item : HomeDate) : string => {
-		return item.fileName.length > 0 ? item.fileName : item.id
-	}
-
-	const isCollapsed = (item : HomeDate) : boolean => {
-		return collapsedKeys.value.indexOf(cardKey(item)) >= 0
-	}
-
-	// 切换折叠：只增删键，不做整体替换，保证视图精确刷新
-	const onToggle = (item : HomeDate) => {
-		const key = cardKey(item)
-		const idx = collapsedKeys.value.indexOf(key)
-		if (idx >= 0) {
-			collapsedKeys.value.splice(idx, 1)
-		} else {
-			collapsedKeys.value.push(key)
+	// 只渲染当前选中的村庄：
+	// 选中的键在列表里找不到（首次使用 / 该村庄被删除）时，effectiveSelectedKey 会回退到第一个，
+	// 与顶部选择器用的是同一套判断，保证两边始终指向同一个村庄
+	const visibleList = computed(() : HomeDate[] => {
+		const result : HomeDate[] = []
+		const list = homeList.value
+		if (list.length == 0) {
+			return result
 		}
-	}
+		const key = effectiveSelectedKey(list)
+		for (let i = 0; i < list.length; i++) {
+			if (villageKey(list[i]) == key) {
+				result.push(list[i])
+				return result
+			}
+		}
+		return result
+	})
 	
 	// 同步数据：读取剪切板 → 校验 JSON → 保存为文件
 	// 安全解析 JSON：成功返回解析结果，失败返回 null（用于判断剪切板内容是否为合法 JSON）
@@ -281,6 +262,8 @@
 				filePath: getDataFilePath(fileName),
 				success: () => {
 					uni.showToast({ title: '已删除', icon: 'success' })
+					// 文件已不存在，顺带清掉它在本机保存的显示名，避免残留脏数据
+					removeVillageName(villageKey(item))
 					// 删除成功后重新扫描目录，卡片立即从列表消失
 					loadHomeDate()
 				},
@@ -295,11 +278,45 @@
 		}
 	}
 
+	// 点击改名：弹出带输入框的系统弹窗，保存后写入本机存储并重建列表
+	// 名字不写进 json 文件：同步数据会整文件覆盖，写进去会被抹掉
+	const onRename = (item : HomeDate) => {
+		uni.showModal({
+			title: '修改村庄名称',
+			editable: true,
+			placeholderText: '给这个村庄起个名字',
+			content: item.name,
+			confirmText: '保存',
+			cancelText: '取消',
+			success: (res) => {
+				if (!res.confirm) {
+					return
+				}
+				const raw = res.content
+				if (raw == null) {
+					return
+				}
+				const name = raw.trim()
+				if (name.length == 0) {
+					uni.showToast({ title: '名字不能为空', icon: 'none' })
+					return
+				}
+				// setVillageName 返回 false 表示与原名相同（或写入失败），此时无需重建列表
+				if (!setVillageName(villageKey(item), name)) {
+					return
+				}
+				// 名字是列表重建时从存储里补上的，重建一次即可让卡片与选择器同时刷新
+				rebuildList()
+				uni.showToast({ title: '已保存', icon: 'success' })
+			}
+		})
+	}
+
 	// 点击删除：弹出确认框，确认（是）才删除文件，取消（否）什么都不做
 	const onDelete = (item : HomeDate) => {
 		uni.showModal({
 			title: '删除数据',
-			content: `确定删除 ${item.id} 的数据文件吗？删除后不可恢复。`,
+			content: `确定删除「${item.name}」的数据文件吗？删除后不可恢复。`,
 			confirmText: '是',
 			cancelText: '否',
 			success: (res) => {
@@ -530,66 +547,31 @@
 	}
 
 	.card-actions {
-		/* 右侧操作区：折叠按钮与删除按钮并排，整体靠右不随标签撑开 */
+		/* 右侧操作区：改名 + 删除，整体靠右不随标签撑开 */
 		flex-direction: row;
 		align-items: center;
 		flex-shrink: 0;
 		margin-left: 10px;
 	}
 
-	.card-toggle {
-		/* 折叠按钮：与删除按钮同样的胶囊形态，但用中性灰蓝底，避免和红色删除抢注意力 */
+	.card-rename {
+		/* 改名按钮：淡靛紫底 + 靛紫字的小胶囊，与删除按钮并排 */
 		padding-left: 10px;
 		padding-right: 10px;
 		padding-top: 4px;
 		padding-bottom: 4px;
 		border-radius: 12px;
-		background-color: rgba(79, 70, 229, 0.1);
+		background-color: rgba(79, 70, 229, 0.12);
+		margin-right: 8px;
 	}
 
-	.card-toggle-text {
+	.card-rename-text {
 		font-size: 12px;
 		color: #4F46E5;
 	}
 
-	.card-summary {
-		/* 折叠态：三个栏目的空闲状态并排，一行看完一个村庄 */
-		flex-direction: row;
-		align-items: stretch;
-		margin-top: 10px;
-	}
-
-	.summary-chip {
-		/* 每个栏目一个小块：标签在上、数值在下，窄屏也不会因为横排文字而挤爆 */
-		flex: 1;
-		flex-direction: column;
-		align-items: center;
-		padding-top: 8px;
-		padding-bottom: 8px;
-		margin-right: 8px;
-		border-radius: 10px;
-		background-color: rgba(79, 70, 229, 0.05);
-	}
-
-	.summary-chip-last {
-		/* 最后一个块不留右边距，保证三个块整体与卡片内容区左右对齐 */
-		margin-right: 0px;
-	}
-
-	.summary-label {
-		font-size: 11px;
-		color: #8A8F99;
-	}
-
-	.summary-num {
-		font-size: 13px;
-		font-weight: 600;
-		color: #1F2329;
-		margin-top: 3px;
-	}
-
 	.card-detail {
-		/* 展开态容器：默认纵向排列，这里只做语义分组 */
+		/* 明细容器：默认纵向排列，这里只做语义分组 */
 		flex-direction: column;
 	}
 
@@ -678,7 +660,7 @@
 		margin-left: 10px;
 	}
 
-	.upgrade-id {
+	.upgrade-name {
 		font-size: 13px;
 		font-weight: 500;
 		color: #1F2329;
