@@ -6,17 +6,20 @@ import { PET_SLOT_TOTAL } from './constants.uts'
 import { getUpgradeName } from './upgrade-catalog.uts'
 
 export class PetInfo {
-	busy : number        // 已占用的升级位（0 或 1）
+	busy : number        // 已占用的升级位（未完成的宠物条数，如实统计，不做上限截断）
 	total : number       // 升级位总数，固定 1
-	idle : number        // 空闲升级位
+	idle : number        // 空闲升级位（总数 - 占用，最小为 0）
+	over : boolean       // 超编：宠物条数大于升级位总数，页面据此把 n/m 标成警示色
 	list : UpgradeItem[] // 正在升级的宠物列表
 
 	constructor(pets : any[], ts : number, nowTs : number) {
 		this.list = collectPetUpgrading(pets, ts, nowTs)
 		this.total = PET_SLOT_TOTAL
-		const busyCount = countUnfinished(this.list)
-		this.busy = busyCount > PET_SLOT_TOTAL ? PET_SLOT_TOTAL : busyCount
-		this.idle = PET_SLOT_TOTAL - this.busy
+		// 与建筑工人同一口径：占用数如实保留，出现 2/1 说明升级位统计和实际对不上
+		const busy = countUnfinished(this.list)
+		this.busy = busy
+		this.over = busy > PET_SLOT_TOTAL
+		this.idle = this.over ? 0 : PET_SLOT_TOTAL - busy
 	}
 }
 

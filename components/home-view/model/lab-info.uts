@@ -6,19 +6,21 @@ import { LAB_SLOT_TOTAL } from './constants.uts'
 import { getUpgradeName } from './upgrade-catalog.uts'
 
 export class LabInfo {
-	busy : number        // 已占用的研究位（0 或 1，未完成的研究才占用）
+	busy : number        // 已占用的研究位（未完成的研究条数，如实统计，不做上限截断）
 	total : number       // 研究位总数，固定 1
-	idle : number        // 空闲研究位
+	idle : number        // 空闲研究位（总数 - 占用，最小为 0）
+	over : boolean       // 超编：研究条数大于研究位总数，页面据此把 n/m 标成警示色
 	list : UpgradeItem[] // 正在研究的项目列表（不占建筑工人）
 
 	constructor(units : any[], siegeMachines : any[], spells : any[], ts : number, nowTs : number, helperLevel : number = 0, helperWorkdayRemain : number = 0) {
 		// helperLevel 是实验室助手的等级（0 = 没有帮手），带 helper 标记的研究项会被加速
 		this.list = collectLabUpgrading(units, siegeMachines, spells, ts, nowTs, helperLevel, helperWorkdayRemain)
 		this.total = LAB_SLOT_TOTAL
-		const busyCount = countUnfinished(this.list)
-		// 若数据里出现多项同时未完成，按上限 1 截断，避免出现 2/1 这类非法显示
-		this.busy = busyCount > LAB_SLOT_TOTAL ? LAB_SLOT_TOTAL : busyCount
-		this.idle = LAB_SLOT_TOTAL - this.busy
+		// 与建筑工人同一口径：占用数如实保留，出现 2/1 说明研究位统计和实际对不上
+		const busy = countUnfinished(this.list)
+		this.busy = busy
+		this.over = busy > LAB_SLOT_TOTAL
+		this.idle = this.over ? 0 : LAB_SLOT_TOTAL - busy
 	}
 }
 

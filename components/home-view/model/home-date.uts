@@ -51,6 +51,8 @@ export function buildHomeDate(obj : any, nowTs : number) : HomeDate {
 	const ts = obj.timestamp as number
 	const buildings = asArray(obj.buildings)
 	const heroes = asArray(obj.heroes)
+	// 陷阱单独一张表：升级陷阱同样占建筑工人，交给 BuilderInfo 一起统计
+	const traps = asArray(obj.traps)
 	// 实验室相关三张表：部队、攻城机器、法术（宠物在宠物屋升级，不在此列）
 	const units = asArray(obj.units)
 	const siegeMachines = asArray(obj.siege_machines)
@@ -63,7 +65,7 @@ export function buildHomeDate(obj : any, nowTs : number) : HomeDate {
 	const labHelperLevel = helperLevelOf(rawHelpers, DATA_HELPER_LAB)
 	const builderHelperWorkday = helperWorkdayRemainOf(rawHelpers, DATA_HELPER_BUILDER)
 	const labHelperWorkday = helperWorkdayRemainOf(rawHelpers, DATA_HELPER_LAB)
-	const builder = new BuilderInfo(buildings, heroes, ts, nowTs, builderHelperLevel, builderHelperWorkday)
+	const builder = new BuilderInfo(buildings, heroes, traps, ts, nowTs, builderHelperLevel, builderHelperWorkday)
 	const lab = new LabInfo(units, siegeMachines, spells, ts, nowTs, labHelperLevel, labHelperWorkday)
 	const pet = new PetInfo(pets, ts, nowTs)
 	// 魔法物品增益（研究药水 / 研究浓汤等）：按 static/magic-boosts.json 的规则套到对应目标

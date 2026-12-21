@@ -36,7 +36,7 @@
 				<!-- 主世界建筑工人：工作中数量 / 总数量 -->
 				<view class="card-builders">
 					<image class="card-builders-icon" src="/static/lconic/建筑工人图标.jpg"></image>
-					<text class="card-builders-num">{{ item.builder.busy }}/{{ item.builder.total }}</text>
+					<text class="card-builders-num" :class="{ over: item.builder.over }">{{ item.builder.busy }}/{{ item.builder.total }}</text>
 					<text class="card-builders-label" :class="{ idle: item.builder.idle > 0 }">建筑工人 · 空闲 {{ item.builder.idle }}</text>
 				</view>
 				<!-- 正在升级：图标 + 标题，位于建筑工人信息下方；无论有无升级都固定展示 -->
@@ -71,7 +71,7 @@
 						<text class="card-title">实验室升级</text>
 					</view>
 					<!-- 空闲时文字变绿，提示有可用研究位 -->
-					<text class="upgrade-status" :class="{ idle: item.lab.idle > 0 }">空闲 {{ item.lab.idle }}/{{ item.lab.total }}</text>
+					<text class="upgrade-status" :class="{ idle: item.lab.idle > 0, over: item.lab.over }">空闲 {{ item.lab.idle }}/{{ item.lab.total }}</text>
 				</view>
 				<view class="upgrade-list">
 					<view class="upgrade-item" :class="{ done: up.finished }" v-for="(up, upIndex) in item.lab.list" :key="upIndex">
@@ -101,7 +101,7 @@
 						<text class="card-title">宠物屋升级</text>
 					</view>
 					<!-- 空闲时文字变绿，提示有可用升级位 -->
-					<text class="upgrade-status" :class="{ idle: item.pet.idle > 0 }">空闲 {{ item.pet.idle }}/{{ item.pet.total }}</text>
+					<text class="upgrade-status" :class="{ idle: item.pet.idle > 0, over: item.pet.over }">空闲 {{ item.pet.idle }}/{{ item.pet.total }}</text>
 				</view>
 				<view class="upgrade-list">
 					<view class="upgrade-item" :class="{ done: up.finished }" v-for="(up, upIndex) in item.pet.list" :key="upIndex">
@@ -800,5 +800,12 @@
 		/* 空闲状态文字变绿：建筑工人 / 实验室 / 宠物屋都靠它做提醒
 		   放在样式表末尾，保证能覆盖前面各基础类的灰色文字 */
 		color: #16A34A;
+	}
+
+	.over {
+		/* 超编警示：占用数大于总数（如 6/5、2/1），说明游戏新增了占位的东西而统计代码还没跟上
+		   用橙色如实暴露数字，作为发现游戏更新的被动探针
+		   放在 .idle 之后，保证超编时优先显示警示色 */
+		color: #EA580C;
 	}
 </style>
