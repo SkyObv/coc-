@@ -1,0 +1,59 @@
+// 夜世界配置实例：升级项目名称表 + 加速规则集
+// 与主世界两个实例完全隔离：id 空间各一份、日志去重各记一份，
+// 但两个世界共用同一个玩家 boosts 对象，所以必须互相把对方的字段名登记为静默，否则会互相报「未配置」
+
+import nightBoostConfig from '@/static/night-boosts.json'
+import { CATEGORY_BOOST, UPGRADE_CATEGORIES } from './constants.uts'
+import { UpgradeCatalog, UpgradeMeta, createUpgradeCatalog } from '../common/upgrade-catalog.uts'
+import { BoostRuleSet, parseBoostRuleSet } from '../common/boost-engine.uts'
+
+export const NIGHT_CONFIG_NAME : string = 'static/night-boosts.json'
+
+// 主世界 boosts 里可能出现的全部字段名（含各物品的 ids 别名）
+// 夜世界规则集看到这些字段时必须静默：它们属于家乡，不该在夜世界这边报「未配置」
+// 其中 lab_boost（研究药水）/ lab_consumable（研究浓汤）只加速家乡实验室，
+// 不作用于夜世界星空实验室（已确认 2026-12-22）：夜世界实验室只受时光钟楼影响，
+// 所以夜世界的「增益物品」里不要给这两个字段建规则
+// 两边以后新增药水时各自往自己那份 json 里加，不需要回来手工同步这份名单
+const MAIN_WORLD_BOOST_IDS : string[] = [
+	'lab_boost',
+	'lab_consumable',
+	'pet_boost', 'pet_consumable', 'pet_potion', 'pet_boost_24',
+	'builder_boost',
+	'builder_consumable',
+	'builder_consumable_24', 'builder_consumable_24x', 'builder_consumable_hammerjam', 'hammerjam_builder_consumable',
+	'builder_boost_20', 'builder_boost_20x', 'power_builder_boost', 'super_builder_boost'
+]
+
+// 夜世界自己的字段：clocktower_boost 是本轮加速剩余，clocktower_cooldown 是冷却剩余
+// 它们不是「增益物品」：时光钟楼是建筑机制（等级决定时长、固定 10 倍、22 小时冷却），
+// 由 clock-tower.uts 的 ClockTower 直接读取这两个字段计算，
+// 不参与这里的规则表匹配。登记为静默只是为了让规则集扫描 boosts 时不去报「未配置的增益字段」，
+// 与时光钟楼药水无关：药水才是「增益物品」分类里的一条规则（字段名由 night-boosts.json 的 ids 决定）
+const NIGHT_PENDING_BOOST_IDS : string[] = [
+	'clocktower_cooldown',
+	'clocktower_boost'
+]
+
+// 模块加载时解析一次，之后只读
+const nightCatalog : UpgradeCatalog = createUpgradeCatalog(nightBoostConfig, UPGRADE_CATEGORIES, NIGHT_CONFIG_NAME)
+
+// 夜世界加速规则集：先解析配置，再登记两个世界的静默字段
+function createNightBoostRuleSet() : BoostRuleSet {
+	const set = parseBoostRuleSet(nightBoostConfig, CATEGORY_BOOST, NIGHT_CONFIG_NAME)
+	set.addQuietKeys(MAIN_WORLD_BOOST_IDS)
+	set.addQuietKeys(NIGHT_PENDING_BOOST_IDS)
+	return set
+}
+
+export const nightBoostRuleSet : BoostRuleSet = createNightBoostRuleSet()
+
+// 按 data id 取升级项信息：查不到返回 null
+export function getNightUpgradeMeta(dataId : string) : UpgradeMeta | null {
+	return nightCatalog.getMeta(dataId)
+}
+
+// 按 data id 取显示名称：表里查到就用中文名，查不到就把 id 本身作为名称返回
+export function getNightUpgradeName(dataId : string) : string {
+	return nightCatalog.getName(dataId)
+}

@@ -1,0 +1,16 @@
+// 主夜共用的常量：只放「共享升级项」自己需要的数字
+// 通用升级项 upgrade-item.uts 内嵌了帮手协助推算，所以帮手的时段常量必须和它放在同一层，
+// 否则共享层就要反向依赖主世界层。主世界专属的 data id / 槽位数 / 配置分类名在 main/constants.uts
+
+// 帮手每次协助的固定时长：1 小时（3600 秒），等级 N 表示这 1 小时推进 N 小时的工作量
+// 依据：一直指派数据里 helper_timer = 3589，正好是 3600 秒这一个协助段的剩余
+export const HELPER_SEGMENT_SEC : number = 3600
+// 官方规则：所有帮手共用一个 23 小时「工作日」，起点是本轮第一次指派帮手的时刻
+// 一个工作日里每个帮手只能工作 1 小时；工作日走完才进入下一轮
+// helpers[].helper_cooldown 就是「本工作日剩余秒数」（含正在进行的协助段），不是段后冷却时长
+export const HELPER_WORKDAY_SEC : number = 82800
+// 工作日内的「非协助时间」：23 小时工作日 - 1 小时协助 = 22 小时
+// 一直指派时每轮循环固定为「加速 1 小时 + 冷却 22 小时」，合计 23 小时
+export const HELPER_WORKDAY_COOL_SEC : number = HELPER_WORKDAY_SEC - HELPER_SEGMENT_SEC
+// 外推循环的段数上限：只是防止异常数据（如剩余时间被写成天文数字）把 while 拖死
+export const HELPER_MAX_CYCLES : number = 5000

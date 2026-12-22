@@ -11,9 +11,10 @@
 //   buildings/units 等记录上的 helper_timer         → 本次加速段的剩余秒数
 // 状态规则：一直指派时「工作日结束」不等于「可用」——只要被协助项目没完成，工作日一走完就立刻开始下一段加速
 
-import { asArray, formatDuration } from './format.uts'
-import { DATA_HELPER_BUILDER, DATA_HELPER_LAB, HELPER_SEGMENT_SEC, HELPER_WORKDAY_SEC, HELPER_WORKDAY_COOL_SEC } from './constants.uts'
-import { UpgradeItem } from './upgrade-item.uts'
+import { asArray, formatDuration } from '../common/format.uts'
+import { DATA_HELPER_BUILDER, DATA_HELPER_LAB } from './constants.uts'
+import { HELPER_SEGMENT_SEC, HELPER_WORKDAY_SEC, HELPER_WORKDAY_COOL_SEC } from '../common/constants.uts'
+import { UpgradeItem } from '../common/upgrade-item.uts'
 
 export class HelperInfo {
 	dataId : number         // 124000000 / 124000001

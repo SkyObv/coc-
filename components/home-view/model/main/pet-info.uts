@@ -1,7 +1,7 @@
 // 宠物类
 // 只负责宠物屋：只读 pets 一张表，升级位固定 1 个，不占建筑工人也不占实验室
 
-import { UpgradeItem, countUnfinished } from './upgrade-item.uts'
+import { UpgradeItem, countUnfinished } from '../common/upgrade-item.uts'
 import { PET_SLOT_TOTAL } from './constants.uts'
 import { getUpgradeName } from './upgrade-catalog.uts'
 

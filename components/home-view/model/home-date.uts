@@ -1,14 +1,17 @@
 // 家乡（玩家）数据对象
 // 只保存玩家身份信息，并把三块业务（建筑工人 / 实验室 / 宠物）组合进来
 // 以后要改某一块的规则，只动对应的类即可，互不影响
+// 本文件是「村庄级」组装：主世界内容来自 main/，夜世界内容来自 night/，共用部分来自 common/
 
-import { BuilderInfo, readTownHallLevel } from './builder-info.uts'
-import { LabInfo } from './lab-info.uts'
-import { PetInfo } from './pet-info.uts'
-import { HelperInfo, collectHelpers, helperLevelOf, helperWorkdayRemainOf } from './helper-info.uts'
-import { applyMagicBoostsTo } from './magic-boost.uts'
-import { DATA_HELPER_BUILDER, DATA_HELPER_LAB } from './constants.uts'
-import { asArray, formatTime } from './format.uts'
+import { BuilderInfo, readTownHallLevel } from './main/builder-info.uts'
+import { LabInfo } from './main/lab-info.uts'
+import { PetInfo } from './main/pet-info.uts'
+import { HelperInfo, collectHelpers, helperLevelOf, helperWorkdayRemainOf } from './main/helper-info.uts'
+import { applyMagicBoostsTo } from './main/magic-boost.uts'
+import { BoostInfo, emptyBoostInfo } from './common/boost-engine.uts'
+import { DATA_HELPER_BUILDER, DATA_HELPER_LAB } from './main/constants.uts'
+import { asArray, formatTime } from './common/format.uts'
+import { NightHome, buildNightHome } from './night/night-home.uts'
 
 export class HomeDate {
 	id : string            // 玩家标签，即 JSON 中的 tag，如 #QYPLRQL89（唯一 id）
@@ -21,8 +24,14 @@ export class HomeDate {
 	pet : PetInfo          // 宠物屋
 	helpers : HelperInfo[] // 帮手小屋：建筑工人学徒 + 实验室助手
 	helperReady : number   // 当前可立即指派的帮手数量，折叠态用它显示「可用 n/2」
-
-	constructor(id : string, fileName : string, updatetime : string, townHallLevel : number, builder : BuilderInfo, lab : LabInfo, pet : PetInfo, helpers : HelperInfo[], name : string = '') {
+	// 三个分类各自生效的增益物品：在分类顶部显示一条，替代原来每个升级项各挂一个徽标
+	builderBoost : BoostInfo
+	labBoost : BoostInfo
+	petBoost : BoostInfo
+	// 夜世界（建筑大师基地）的整块数据：建筑工人 / 星空实验室 / 时光钟楼
+	// 与主世界并列存放，页面上下两块读同一个 HomeDate，不做切换
+	night : NightHome
+	constructor(id : string, fileName : string, updatetime : string, townHallLevel : number, builder : BuilderInfo, lab : LabInfo, pet : PetInfo, helpers : HelperInfo[], night : NightHome, name : string = '') {
 		this.id = id
 		this.fileName = fileName
 		// 没有传入名字（未编辑过）时默认用玩家标签，保证 name 永远是可显示的非空字符串
@@ -40,6 +49,11 @@ export class HomeDate {
 			}
 		}
 		this.helperReady = ready
+		// 默认三个分类都没有增益：有增益时由 buildHomeDate 用计算结果覆盖
+		this.builderBoost = emptyBoostInfo()
+		this.labBoost = emptyBoostInfo()
+		this.petBoost = emptyBoostInfo()
+		this.night = night
 	}
 }
 
@@ -69,11 +83,14 @@ export function buildHomeDate(obj : any, nowTs : number) : HomeDate {
 	const lab = new LabInfo(units, siegeMachines, spells, ts, nowTs, labHelperLevel, labHelperWorkday)
 	const pet = new PetInfo(pets, ts, nowTs)
 	// 魔法物品增益（研究药水 / 研究浓汤等）：按 static/magic-boosts.json 的规则套到对应目标
-	applyMagicBoostsTo(builder.list, lab.list, pet.list, obj.boosts, ts, nowTs)
+	// 返回三个分类各自生效的增益，页面据此在分类顶部显示一条
+	const boosts = applyMagicBoostsTo(builder.list, lab.list, pet.list, obj.boosts, ts, nowTs)
 	// 帮手状态最后算：一直指派时「工作日结束即继续加速」要用到目标的真实完成时间，
 	// 而该时间已经包含帮手加速与魔法物品增益，所以必须等上面两步都完成
 	const helpers = collectHelpers(obj, ts, nowTs, buildings, heroes, units, siegeMachines, spells, builder.list, lab.list)
-	return new HomeDate(
+	// 夜世界数据：独立一套 id 空间与规则集，与主世界互不影响，所以单独组装后挂在同一个对象上
+	const night = buildNightHome(obj, nowTs)
+	const home = new HomeDate(
 		tag,
 		fileName,
 		formatTime(ts),
@@ -81,6 +98,11 @@ export function buildHomeDate(obj : any, nowTs : number) : HomeDate {
 		builder,
 		lab,
 		pet,
-		helpers
+		helpers,
+		night
 	)
+	home.builderBoost = boosts.builder
+	home.labBoost = boosts.lab
+	home.petBoost = boosts.pet
+	return home
 }

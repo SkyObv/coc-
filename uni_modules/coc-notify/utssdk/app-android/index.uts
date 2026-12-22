@@ -29,6 +29,9 @@ import {
   IsIgnoringBatteryOptimizations,
   RequestIgnoreBatteryOptimizations,
   OpenAutoStartSettings,
+  OpenHighPowerSettings,
+  OpenVendorManagerApp,
+  FlushMissedNotifies,
   AlarmMode,
   SetAlarmMode,
   GetAlarmMode
@@ -53,6 +56,10 @@ const KEY_ALARM_MODE : string = 'alarm_mode'
 const MODE_EXACT : string = 'exact'
 const MODE_ALARM_CLOCK : string = 'alarmClock'
 
+// 补弹的时间窗口：只补发「刚过去不久」的提醒。
+// 应用被冻结期间可能攒下很多条记录，太久远的补弹出来只会变成骚扰
+const MISSED_WINDOW_MS : number = 12 * 60 * 60 * 1000
+
 // 各厂商「自启动 / 后台自启动」管理页的组件名，按 ROM 逐个尝试
 // 每项为 [包名, Activity 类名]，同一厂商可能有多个版本，全部列出以兼容不同系统版本
 const AUTOSTART_TARGETS : Array<Array<string>> = [
@@ -74,6 +81,31 @@ const AUTOSTART_TARGETS : Array<Array<string>> = [
   ['com.samsung.android.sm_cn', 'com.samsung.android.sm.ui.battery.BatteryActivity'],
   ['com.meizu.safe', 'com.meizu.safe.permission.SmartBGActivity'],
   ['com.meizu.safe', 'com.meizu.safe.security.SHOW_APPSEC']
+]
+
+// 各厂商「后台高耗电 / 后台耗电管理」页的组件名
+// 自启动只是让应用能在开机后起来，真正决定「退到后台会不会被冻结」的是后台耗电策略，
+// 两者是不同的开关，必须分别引导
+const HIGH_POWER_TARGETS : Array<Array<string>> = [
+  ['com.iqoo.powersaving', 'com.iqoo.powersaving.BackgroundHighUsageActivity'],
+  ['com.iqoo.powersaving', 'com.iqoo.powersaving.PowerManagerSettingsActivity'],
+  ['com.vivo.powersaving', 'com.vivo.powersaving.BackgroundHighUsageActivity'],
+  ['com.coloros.oppoguardelf', 'com.coloros.powermanager.fuelgaue.PowerUsageModelActivity'],
+  ['com.miui.powerkeeper', 'com.miui.powerkeeper.ui.HiddenAppsConfigActivity'],
+  ['com.huawei.systemmanager', 'com.huawei.systemmanager.power.ui.HwPowerManagerActivity']
+]
+
+// 各厂商安全管家的包名：后台冻结没有独立入口，只能在管家内部的「应用管理」里手动移出冻结名单
+const VENDOR_MANAGER_PACKAGES : Array<string> = [
+  'com.iqoo.secure',
+  'com.vivo.secure',
+  'com.miui.securitycenter',
+  'com.huawei.systemmanager',
+  'com.hihonor.systemmanager',
+  'com.coloros.safecenter',
+  'com.oppo.safe',
+  'com.samsung.android.lool',
+  'com.meizu.safe'
 ]
 
 function spKey(key : string) : string {
@@ -139,12 +171,26 @@ function removePending(context : Context, key : string) {
   editor.apply()
 }
 
+// 手写数字解析：毫秒时间戳在 1.7e12 量级，parseInt 走整型解析会溢出，
+// 这里逐字符累加，Double 在 2^53 以内都能精确表示，结果不会偏差
+function parseMs(text : string) : number {
+  let n = 0
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i) ?? 0
+    if (c < 48 || c > 57) {
+      return 0
+    }
+    n = n * 10 + (c - 48)
+  }
+  return n
+}
+
 function readPendingTime(context : Context, key : string) : number {
   const v = context.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE).getString(`${spKey(key)}_t`, '') ?? ''
   if (v.length == 0) {
     return 0
   }
-  return parseInt(v)
+  return parseMs(v)
 }
 
 function readPendingText(context : Context, key : string) : string {
@@ -157,7 +203,8 @@ function readPendingTitle(context : Context, key : string) : string {
 
 function writePending(context : Context, options : NotifyOptions) {
   const editor = context.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE).edit()
-  editor.putString(`${spKey(options.key)}_t`, `${options.triggerAtMs}`)
+  // 显式转成整数再拼字符串：直接拼 Double 可能写成科学计数法，读回来就解析不了
+  editor.putString(`${spKey(options.key)}_t`, options.triggerAtMs.toLong().toString())
   editor.putString(spKey(options.key), options.content)
   editor.putString(`${spKey(options.key)}_c`, options.title)
   editor.apply()
@@ -292,23 +339,44 @@ function showNotification(context : Context, notifyId : number, title : string, 
   nm.notify(notifyId.toInt(), builder.build())
 }
 
-function rearmStored(context : Context) {
+// 重建存储里的闹钟，同时处理「已到点但系统没送达」的提醒
+// 应用被 ROM 冻结（vivo fast_freezer）时，到点的闹钟广播会被系统扣在队列里，
+// 直到应用被重新打开才投递；若期间闹钟被 ROM 顺手撤销，这条提醒就彻底丢了。
+// flushMissed 为 true 时对这些过期记录立即补弹（应用回到前台时用），返回补弹条数；
+// 为 false 时只清理不补弹（开机 / 切换闹钟方式等场景用，避免凭空弹出历史提醒）
+function rearmStored(context : Context, flushMissed : boolean) : number {
   const keys = readKeys(context)
   const keep : Array<string> = []
   const t = nowMs()
+  let flushed = 0
   for (let i = 0; i < keys.length; i++) {
-    const at = readPendingTime(context, keys[i])
-    if (at <= t) {
-      disarmAlarm(context, keys[i])
-      removePending(context, keys[i])
+    const key = keys[i]
+    const at = readPendingTime(context, key)
+    if (at <= 0) {
+      // 没有触发时间的孤儿记录，直接清掉
+      removePending(context, key)
       continue
     }
-    armAlarm(context, keys[i], at, readPendingTitle(context, keys[i]), readPendingText(context, keys[i]))
-    keep.push(keys[i])
+    if (at <= t) {
+      disarmAlarm(context, key)
+      // 太久远的记录只清理不补弹，避免攒了几天的历史提醒一次性全弹出来
+      if (flushMissed && t - at <= MISSED_WINDOW_MS) {
+        const title = readPendingTitle(context, key)
+        const content = readPendingText(context, key)
+        showNotification(context, keyToRequestCode(key), title.length > 0 ? title : DEFAULT_TITLE,
+          content.length > 0 ? content : DEFAULT_CONTENT)
+        flushed++
+      }
+      removePending(context, key)
+      continue
+    }
+    armAlarm(context, key, at, readPendingTitle(context, key), readPendingText(context, key))
+    keep.push(key)
   }
   if (keep.length != keys.length) {
     writeKeys(context, keep)
   }
+  return flushed
 }
 
 /**
@@ -326,11 +394,19 @@ export class AlarmReceiver extends BroadcastReceiver {
     try {
       const action = intent.getAction() ?? ''
       if (action == ACTION_BOOT || action == ACTION_PACKAGE_REPLACED) {
-        rearmStored(context)
+        // 开机 / 更新后重建闹钟。过期记录顺手补弹一次：设备重启期间错过的提醒不该丢
+        rearmStored(context, true)
         return
       }
       const key = intent.getStringExtra(META_KEY) ?? ''
       if (key.length == 0) {
+        return
+      }
+      // 补弹去重：应用回到前台时（rearmStored）已经把过期提醒弹出来并删掉了记录，
+      // 之后系统才把冻结期间扣下的广播投递过来。此时记录已不存在，
+      // 说明这条提醒已经弹过，只需保证不再弹第二条
+      if (readPendingTime(context, key) <= 0) {
+        removePending(context, key)
         return
       }
       // 优先用登记闹钟时塞进 Intent 的文案（不依赖存储，闹钟被延后也不会丢文案）
@@ -385,21 +461,27 @@ export const cancelAllNotify : CancelAllNotify = function () {
 
 export const rearmAll : RearmAll = function () {
   const context = UTSAndroid.getAppContext()!
-  rearmStored(context)
+  // 切换闹钟方式时只重建、不补弹：用户此刻就在应用里，凭空弹历史提醒反而干扰
+  rearmStored(context, false)
+}
+
+export const flushMissedNotifies : FlushMissedNotifies = function () : number {
+  const context = UTSAndroid.getAppContext()!
+  return rearmStored(context, true)
 }
 
 export const getPendingNotifies : GetPendingNotifies = function () : Array<NotifyPendingItem> {
   const context = UTSAndroid.getAppContext()!
   const out : Array<NotifyPendingItem> = []
   const keys = readKeys(context)
-  const keep : Array<string> = []
   const t = nowMs()
   for (let i = 0; i < keys.length; i++) {
     const at = readPendingTime(context, keys[i])
     if (at <= t) {
-      // 已到点但闹钟可能还没真正送达（Doze / 省电策略会把它延后），
-      // 这里只把记录从索引里摘掉、不删除文案，交给接收器在真正弹出通知后再清理，
-      // 否则延后送达的通知会读不到文案，退化成「升级完成提醒」这种通用标题
+      // 已到点但闹钟可能还没真正送达（Doze / 省电策略 / ROM 冻结会把它延后），
+      // 记录保留在索引里不动，交给 rearmStored 在应用回到前台时补弹、
+      // 或交给接收器在真正弹出通知后再清理。
+      // 若在这里就把索引摘掉，冻结期间过期的提醒会彻底失去补弹的机会
       continue
     }
     const item : NotifyPendingItem = {
@@ -409,10 +491,6 @@ export const getPendingNotifies : GetPendingNotifies = function () : Array<Notif
       content: readPendingText(context, keys[i])
     }
     out.push(item)
-    keep.push(keys[i])
-  }
-  if (keep.length != keys.length) {
-    writeKeys(context, keep)
   }
   return out
 }
@@ -537,6 +615,64 @@ export const openAutoStartSettings : OpenAutoStartSettings = function () : boole
     }
   }
   // 没有识别到厂商自启动页：兜底打开应用信息页，部分 ROM 的自启动入口就在这一页里
+  try {
+    const intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+    intent.setData(Uri.parse(`package:${context.getPackageName()}`))
+    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    context.startActivity(intent)
+  } catch (e : Exception) {
+    e.printStackTrace()
+  }
+  return false
+}
+
+export const openHighPowerSettings : OpenHighPowerSettings = function () : boolean {
+  const context = UTSAndroid.getAppContext()!
+  const pm = context.getPackageManager()
+  for (let i = 0; i < HIGH_POWER_TARGETS.length; i++) {
+    const target = HIGH_POWER_TARGETS[i]
+    const intent = new Intent()
+    intent.setClassName(target[0], target[1])
+    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    if (pm.resolveActivity(intent, 0) == null) {
+      continue
+    }
+    try {
+      context.startActivity(intent)
+      return true
+    } catch (e : Exception) {
+      Log.d(TAG, `high power target failed: ${target[1]}`)
+    }
+  }
+  // 兜底：系统电池优化列表。vivo / iQOO 上该入口实际落到「后台耗电管理」页
+  try {
+    const intent = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    context.startActivity(intent)
+  } catch (e : Exception) {
+    e.printStackTrace()
+  }
+  return false
+}
+
+export const openVendorManagerApp : OpenVendorManagerApp = function () : boolean {
+  const context = UTSAndroid.getAppContext()!
+  const pm = context.getPackageManager()
+  for (let i = 0; i < VENDOR_MANAGER_PACKAGES.length; i++) {
+    const pkg = VENDOR_MANAGER_PACKAGES[i]
+    const launch = pm.getLaunchIntentForPackage(pkg)
+    if (launch == null) {
+      continue
+    }
+    try {
+      launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      context.startActivity(launch)
+      return true
+    } catch (e : Exception) {
+      Log.d(TAG, `vendor manager failed: ${pkg}`)
+    }
+  }
+  // 兜底：没有可识别的管家，退回应用信息页
   try {
     const intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
     intent.setData(Uri.parse(`package:${context.getPackageName()}`))

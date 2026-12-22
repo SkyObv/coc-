@@ -1,0 +1,141 @@
+// 夜世界（建筑大师基地）数据组装
+// 与主世界 HomeDate 一一对应：builder（建筑工人）/ lab（实验室）两块业务 + 各自的增益信息，
+// 另外多一个 clock（时光钟楼）——它是夜世界唯一的加速来源，主世界没有对应物
+// 依赖方向：本文件只 import night/ 与 common/，不碰 main/，与主世界完全隔离
+
+import { ClockTower, CLOCK_BOOST_MULTIPLIER } from './clock-tower.uts'
+import { NightBuilderInfo } from './night-builder-info.uts'
+import { NightLabInfo } from './night-lab-info.uts'
+import { nightBoostRuleSet } from './night-config.uts'
+import { DATA_NIGHT_BUILDER_HALL } from './constants.uts'
+import { BoostInfo, BoostSlot, TARGET_BUILDER, TARGET_LAB, applyBoosts, emptyBoostInfo } from '../common/boost-engine.uts'
+import { UpgradeItem } from '../common/upgrade-item.uts'
+import { asArray, formatDuration } from '../common/format.uts'
+
+// 时光钟楼在页面上显示的文案与图标：加速效果最终体现为 boosts.clocktower_boost，
+// 所以复用「时光钟楼药水」的图标，不再单独做一张图
+const CLOCK_NAME : string = '时光钟楼'
+const CLOCK_ICON : string = '/static/lconic/时光钟楼药水.webp'
+
+export class NightHome {
+	hasData : boolean           // 数据里是否有夜世界内容（buildings2 / units2 至少一张表非空）
+	builderHallLevel : number   // 建筑大师大本营等级（1000034 的 lvl），0 表示数据里没有
+	builder : NightBuilderInfo  // 建筑工人（建筑 + 英雄 + 陷阱）
+	lab : NightLabInfo          // 星空实验室（只研究部队，固定 1 个研究位）
+	clock : ClockTower          // 时光钟楼
+	// 两个分类各自的增益物品：夜世界「增益物品」分类目前为空，
+	// 结构先留好，等有独立倍率的药水时只需往 night-boosts.json 追加条目，页面不用改
+	builderBoost : BoostInfo
+	labBoost : BoostInfo
+	// 时光钟楼加速条：与上面两条同构，页面用同一套渲染，区别只是数据来自 ClockTower 而非规则表
+	clockBar : BoostInfo
+
+	constructor(hasData : boolean, builderHallLevel : number, builder : NightBuilderInfo, lab : NightLabInfo, clock : ClockTower) {
+		this.hasData = hasData
+		this.builderHallLevel = builderHallLevel
+		this.builder = builder
+		this.lab = lab
+		this.clock = clock
+		this.builderBoost = emptyBoostInfo()
+		this.labBoost = emptyBoostInfo()
+		this.clockBar = emptyBoostInfo()
+	}
+}
+
+// 读建筑大师大本营等级：1000034 的 lvl，找不到返回 0
+function readBuilderHallLevel(buildings2 : any[]) : number {
+	for (let i = 0; i < buildings2.length; i++) {
+		const b = buildings2[i] as any
+		if (b.data == DATA_NIGHT_BUILDER_HALL) {
+			if (b.lvl != null) {
+				return b.lvl as number
+			}
+			return 0
+		}
+	}
+	return 0
+}
+
+// 把时光钟楼的加速套到一张升级列表上
+// 用 applyMagicBoost 而不是自己算：钟楼与药水的效果本质相同（一段时间内 10 倍速），
+// 直接复用同一套「工作量 / 加速窗口」推算，夜世界与主世界的完成时间口径因此完全一致
+// 已有更强加速（完成时间更早）时恢复原值：两个加速来源同时生效取更强的那个，不做倍率相乘
+function applyClockBoostTo(list : UpgradeItem[], clock : ClockTower, ts : number, nowTs : number) {
+	if (!clock.boosting) {
+		return
+	}
+	for (let i = 0; i < list.length; i++) {
+		const item = list[i]
+		const oldBoosted = item.boosted
+		const oldName = item.boostName
+		const oldMultiplier = item.boostMultiplier
+		const oldEndTs = item.boostEndTs
+		const oldFinishTs = item.boostFinishTs
+		item.applyMagicBoost(CLOCK_NAME, CLOCK_BOOST_MULTIPLIER, clock.boostFinishTs, ts, nowTs)
+		if (oldBoosted && oldFinishTs > 0 && oldFinishTs <= item.boostFinishTs) {
+			item.boosted = oldBoosted
+			item.boostName = oldName
+			item.boostMultiplier = oldMultiplier
+			item.boostEndTs = oldEndTs
+			item.boostFinishTs = oldFinishTs
+			item.refresh(nowTs)
+		}
+	}
+}
+
+// 时光钟楼加速条：剩余时长按当前时刻现算，列表每分钟重建一次，文案随之递减
+// 数据放旧、加速已走完时不再显示，避免用户以为还在生效
+function makeClockBar(clock : ClockTower, nowTs : number) : BoostInfo {
+	if (!clock.boosting) {
+		return emptyBoostInfo()
+	}
+	const remain = clock.boostFinishTs - nowTs
+	if (remain <= 0) {
+		return emptyBoostInfo()
+	}
+	return new BoostInfo(
+		true,
+		CLOCK_NAME,
+		CLOCK_ICON,
+		CLOCK_BOOST_MULTIPLIER,
+		clock.boostFinishTs,
+		`${CLOCK_NAME} ${CLOCK_BOOST_MULTIPLIER}倍`,
+		`剩 ${formatDuration(remain)}`
+	)
+}
+
+// 由一份解析好的 json 构建夜世界数据
+// 顺序有依赖：先建工人 / 实验室列表 → 再建钟楼 → 再套增益与钟楼加速，
+// 因为钟楼加速要作用在已经生成好的列表上，而钟楼的状态文案又要按当前时刻刷新
+export function buildNightHome(obj : any, nowTs : number) : NightHome {
+	const ts = obj.timestamp as number
+	const buildings2 = asArray(obj.buildings2)
+	const heroes2 = asArray(obj.heroes2)
+	const traps2 = asArray(obj.traps2)
+	const units2 = asArray(obj.units2)
+	const builder = new NightBuilderInfo(buildings2, heroes2, traps2, ts, nowTs)
+	const lab = new NightLabInfo(units2, ts, nowTs)
+	const clock = new ClockTower(buildings2, obj.boosts, ts, nowTs)
+	// 钟楼状态按当前时刻刷新一次：构造时算的是快照时刻的剩余，数据放旧后需要递减或过期
+	clock.refreshText(nowTs)
+	// 夜世界增益物品（目前为空规则集）：结构与主世界一致，两个槽位（无宠物屋）
+	const slots : BoostSlot[] = [
+		new BoostSlot(TARGET_BUILDER, builder.list),
+		new BoostSlot(TARGET_LAB, lab.list)
+	]
+	applyBoosts(nightBoostRuleSet, slots, obj.boosts, ts, nowTs)
+	// 钟楼加速最后套：此时列表里若已有药水加速，applyClockBoostTo 会自动取更强的那个
+	applyClockBoostTo(builder.list, clock, ts, nowTs)
+	applyClockBoostTo(lab.list, clock, ts, nowTs)
+	const home = new NightHome(
+		buildings2.length > 0 || units2.length > 0,
+		readBuilderHallLevel(buildings2),
+		builder,
+		lab,
+		clock
+	)
+	home.builderBoost = slots[0].info
+	home.labBoost = slots[1].info
+	home.clockBar = makeClockBar(clock, nowTs)
+	return home
+}

@@ -87,6 +87,24 @@
 			</view>
 			<view class="perm-row">
 				<view class="row-main">
+					<text class="perm-name">后台高耗电</text>
+					<text class="perm-state">未允许时应用退到后台约 8 秒就会被系统冻结，到点提醒会卡在系统队列里不弹</text>
+				</view>
+				<view class="perm-btn" @click="onHighPower">
+					<text class="perm-btn-text">去设置</text>
+				</view>
+			</view>
+			<view class="perm-row">
+				<view class="row-main">
+					<text class="perm-name">后台冻结</text>
+					<text class="perm-state">最关键的一条。入口名称随系统版本变化：i管家 → 应用管理 → 后台冻结 / 应用冻结 / 深度睡眠；找不到就用最近任务下拉锁定本应用</text>
+				</view>
+				<view class="perm-btn" @click="onVendorManager">
+					<text class="perm-btn-text">去管家</text>
+				</view>
+			</view>
+			<view class="perm-row">
+				<view class="row-main">
 					<text class="perm-name">重新编排</text>
 					<text class="perm-state">按当前升级数据重新登记系统闹钟</text>
 				</view>
@@ -125,6 +143,8 @@
 		batteryWhitelisted,
 		askBatteryWhitelist,
 		gotoAutoStartSettings,
+		gotoHighPowerSettings,
+		gotoVendorManagerApp,
 		alarmMode,
 		setNotifyAlarmMode,
 		permRevision,
@@ -268,6 +288,25 @@
 		const opened = gotoAutoStartSettings()
 		uni.showToast({
 			title: opened ? '请在自启动列表中找到本应用并开启' : '未找到自启动页，请在应用权限中手动开启',
+			icon: 'none'
+		})
+	}
+
+	// 后台高耗电：直接落到厂商的后台耗电管理页，允许后应用退到后台才不会被立刻冻结
+	const onHighPower = () => {
+		const opened = gotoHighPowerSettings()
+		uni.showToast({
+			title: opened ? '请把本应用设为「允许后台高耗电」' : '请把本应用设为允许后台耗电',
+			icon: 'none'
+		})
+	}
+
+	// 后台冻结：没有独立入口，只能把用户带到安全管家，由用户自己在应用管理里移出冻结名单
+	// 各家 ROM 对这一项的命名不同（后台冻结 / 应用冻结 / 深度睡眠），找不到时用最近任务锁定兜底
+	const onVendorManager = () => {
+		const opened = gotoVendorManagerApp()
+		uni.showToast({
+			title: opened ? '在应用管理里找「后台冻结 / 应用冻结 / 深度睡眠」，找不到就下拉最近任务锁定本应用' : '请在系统管家中手动移出冻结名单，或用最近任务锁定本应用',
 			icon: 'none'
 		})
 	}

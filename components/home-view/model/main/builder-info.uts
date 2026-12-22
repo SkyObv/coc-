@@ -3,7 +3,7 @@
 // 数据来源：buildings（建筑，含正在升级的实例）+ heroes（英雄）+ traps（陷阱）
 // 分类只由「读哪张表」决定，不看 id 白名单：游戏新增建筑 / 英雄 / 陷阱都会自动进列表
 
-import { UpgradeItem, applyHelperAssist, countUnfinished } from './upgrade-item.uts'
+import { UpgradeItem, applyHelperAssist, countUnfinished } from '../common/upgrade-item.uts'
 import { DATA_BOB_HUT, DATA_BUILDER_HUT, DATA_TOWN_HALL } from './constants.uts'
 import { getUpgradeName } from './upgrade-catalog.uts'
 

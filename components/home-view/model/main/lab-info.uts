@@ -1,7 +1,7 @@
 // 实验室类
 // 只负责实验室：部队 / 攻城机器 / 法术 三张表，研究位固定 1 个，不占用建筑工人
 
-import { UpgradeItem, applyHelperAssist, countUnfinished } from './upgrade-item.uts'
+import { UpgradeItem, applyHelperAssist, countUnfinished } from '../common/upgrade-item.uts'
 import { LAB_SLOT_TOTAL } from './constants.uts'
 import { getUpgradeName } from './upgrade-catalog.uts'
 

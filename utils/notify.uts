@@ -1,6 +1,6 @@
 // 升级完成通知的编排中心（业务层）
 // 职责：
-// 1. 把首页升级数据（建筑工人 / 实验室 / 宠物屋）翻译成系统闹钟，交给 coc-notify 插件登记
+// 1. 把首页升级数据（主世界建筑工人 / 实验室 / 宠物屋，夜世界建筑工人 / 实验室）翻译成系统闹钟，交给 coc-notify 插件登记
 // 2. 维护「通知开关」「提前提醒」两个设置项，持久化到本地存储
 // 3. 数据每分钟重建一次后自动重排闹钟，升级完成 / 玩家被删除时自动取消对应闹钟
 // 4. 管理用户手动添加的自定义提醒，与升级提醒共用同一份期望清单和同一套编排
@@ -8,7 +8,7 @@
 
 import { ref } from 'vue'
 import { homeList, onHomeDateRebuilt } from '@/components/home-view/homedate.uts'
-import { UpgradeItem } from '@/components/home-view/model/upgrade-item.uts'
+import { UpgradeItem } from '@/components/home-view/model/common/upgrade-item.uts'
 import {
   scheduleNotify,
   cancelNotify,
@@ -23,6 +23,9 @@ import {
   isIgnoringBatteryOptimizations,
   requestIgnoreBatteryOptimizations,
   openAutoStartSettings,
+  openHighPowerSettings,
+  openVendorManagerApp,
+  flushMissedNotifies,
   setAlarmMode,
   getAlarmMode,
   AlarmMode,
@@ -328,6 +331,9 @@ function buildDesired(nowMs : number) : NotifyPendingItem[] {
     appendDesired(list, p.id, p.name, '建筑工人', p.builder.list, nowMs)
     appendDesired(list, p.id, p.name, '实验室', p.lab.list, nowMs)
     appendDesired(list, p.id, p.name, '宠物屋', p.pet.list, nowMs)
+    // 夜世界单独两类：两个世界的 id 区间互相穿插，靠 kind 不同保证闹钟 key 不会互相覆盖
+    appendDesired(list, p.id, p.name, '夜世界建筑工人', p.night.builder.list, nowMs)
+    appendDesired(list, p.id, p.name, '夜世界实验室', p.night.lab.list, nowMs)
   }
   // 自定义提醒与升级提醒放在同一份清单里，后续比对 / 登记逻辑完全一致
   appendCustomDesired(list, nowMs)
@@ -520,21 +526,66 @@ export function gotoAutoStartSettings() : boolean {
   return openAutoStartSettings()
 }
 
+// 打开厂商「后台高耗电 / 后台耗电管理」页：决定应用退到后台会不会被冻结
+export function gotoHighPowerSettings() : boolean {
+  try {
+    return openHighPowerSettings()
+  } catch (e) {
+    // 自定义调试基座未重新编译时，原生侧没有这个新方法，调用会抛 NoSuchMethodError，
+    // 这里兜住，避免用户一点按钮就崩在点击事件里
+    console.log(`后台高耗电入口不可用（基座需重新编译）：${e}`)
+    return false
+  }
+}
+
+// 打开厂商安全管家（i管家 / 手机管家）：后台冻结只能在管家内手动移出冻结名单
+export function gotoVendorManagerApp() : boolean {
+  try {
+    return openVendorManagerApp()
+  } catch (e) {
+    console.log(`管家入口不可用（基座需重新编译）：${e}`)
+    return false
+  }
+}
+
+// 补发「已到点但系统没送达」的提醒，返回补发条数
+// 应用每次回到前台都要调用：vivo 等 ROM 会冻结后台应用，把到点的闹钟广播扣在队列里，
+// 期间用户看不到任何通知，回到前台时先把这些提醒弹出来，保证提醒不丢
+export function flushMissed() : number {
+  if (!notifyEnabled.value) {
+    return 0
+  }
+  try {
+    return flushMissedNotifies()
+  } catch (e) {
+    console.log(`补弹失败（基座需重新编译）：${e}`)
+    return 0
+  }
+}
+
 // 手动重排：用于用户改完系统权限后立即生效
-// 先按本地记录补登记一遍（系统可能已清掉闹钟），再与当前升级数据对齐
+// 用 flushMissed 而不是 rearmAll：它同时做「补弹冻结期间没送达的提醒」和「按记录重新登记闹钟」，
+// 若只重排会把过期记录直接删掉，被 ROM 扣住的提醒就彻底丢了
 export function resyncAlarms() {
   if (notifyEnabled.value) {
-    rearmAll()
+    flushMissed()
     syncAlarms()
   }
   // 通知设置页重新读取权限状态（用户可能刚从系统设置授权完返回）
   permRevision.value++
 }
 
-// 模块加载时：读取设置 → 按历史记录重新登记闹钟（应用被强行停止后系统会清空闹钟，这里补回来）
+// 模块加载时：读取设置 → 补弹冻结期间没送达的提醒 → 按历史记录重新登记闹钟
+// 应用被强行停止后系统会清空闹钟，这里补回来；顺带把「已到点但被 ROM 扣住」的提醒补弹出去
+// 整个调用用 try 包住：本模块可能被 App.uvue 在启动极早期引入，
+// 此时插件内部取 Context 失败会抛异常，不能让补弹把应用启动链路带崩
 initSettings()
-if (notifyEnabled.value) {
-  rearmAll()
+try {
+  if (notifyEnabled.value) {
+    flushMissedNotifies()
+  }
+} catch (e) {
+  console.log(`启动补弹失败：${e}`)
 }
 
 // 数据每分钟重建后自动重排，保证系统闹钟始终和升级数据一致

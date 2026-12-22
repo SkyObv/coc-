@@ -1,0 +1,64 @@
+// 主世界（家乡）增益物品规则：读 static/magic-boosts.json 的「增益物品」分类
+// 解析与判定逻辑已抽到 common/boost-engine.uts，这里只保留主世界实例与对外入口
+// targets 取值：lab 实验室 / pet 宠物小屋 / builder 建筑工人升级 / hero 英雄升级（中文写法同样接受）
+// 叠加规则（官方）：同一加速目标上多个增益不叠加，后用的那个整体失效，倍率按先用的那个算
+// 以后新增加速类物品只需在「增益物品」分类下追加一条，代码不用动
+// 夜世界用 static/night-boosts.json 与自己的规则集，与本文件完全隔离
+
+import magicBoostConfig from '@/static/magic-boosts.json'
+import { CATEGORY_BOOST } from './constants.uts'
+import { UpgradeItem } from '../common/upgrade-item.uts'
+import {
+	BoostInfo,
+	BoostRule,
+	BoostRuleSet,
+	BoostSlot,
+	TARGET_BUILDER,
+	TARGET_LAB,
+	TARGET_PET,
+	emptyBoostInfo,
+	applyBoosts,
+	parseBoostRuleSet
+} from '../common/boost-engine.uts'
+
+export const CONFIG_NAME : string = 'static/magic-boosts.json'
+
+// 模块加载时解析一次，之后只读
+export const mainBoostRuleSet : BoostRuleSet = parseBoostRuleSet(magicBoostConfig, CATEGORY_BOOST, CONFIG_NAME)
+
+// 三个分类各自的增益信息：由 applyMagicBoostsTo 计算后交给 HomeDate 持有
+export class MagicBoostResult {
+	builder : BoostInfo
+	lab : BoostInfo
+	pet : BoostInfo
+
+	constructor() {
+		this.builder = emptyBoostInfo()
+		this.lab = emptyBoostInfo()
+		this.pet = emptyBoostInfo()
+	}
+}
+
+// 按字段名查规则：id 就是 boosts 的字段名，查不到返回 null
+export function getMagicBoostRuleById(id : string) : BoostRule | null {
+	return mainBoostRuleSet.ruleOf(id)
+}
+
+// 应用 boosts 里的全部增益物品（主世界入口）
+// 签名保持「三个列表」不变：夜世界走 boost-engine 的槽位接口，两边共用同一份实现
+export function applyMagicBoostsTo(builderList : UpgradeItem[], labList : UpgradeItem[], petList : UpgradeItem[], boosts : any, ts : number, nowTs : number) : MagicBoostResult {
+	const result = new MagicBoostResult()
+	if (boosts == null) {
+		return result
+	}
+	const slots : BoostSlot[] = [
+		new BoostSlot(TARGET_BUILDER, builderList),
+		new BoostSlot(TARGET_LAB, labList),
+		new BoostSlot(TARGET_PET, petList)
+	]
+	applyBoosts(mainBoostRuleSet, slots, boosts, ts, nowTs)
+	result.builder = slots[0].info
+	result.lab = slots[1].info
+	result.pet = slots[2].info
+	return result
+}

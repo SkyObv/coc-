@@ -1,0 +1,217 @@
+// 夜世界时光钟楼（Clock Tower）
+// 数据来源：buildings2 里 1000039 的 lvl（钟楼等级 1~10）
+//          + boosts.clocktower_boost（本轮加速剩余秒数，有值即正在加速）
+//          + boosts.clocktower_cooldown（冷却剩余秒数，有值即在冷却）
+// 机制要点（官方）：
+//   1. 加速时长 = 12 + 2 × 等级（分钟）：1 级 14 分钟，10 级 32 分钟，每升 1 级 +2 分钟
+//   2. 加速倍率固定 10 倍，不随等级变化；因此每次实际节省 = 加速时长 × 9
+//      （现实 1 分钟 = 游戏 10 分钟，净赚 9 分钟）
+//   3. 冷却 22 小时，从「加速结束」开始算，不是从启动时算
+//      所以 10 级钟楼的完整循环 = 32 分钟 + 22 小时 ≈ 22 小时 32 分
+//   4. 加速只作用于夜世界：建筑工人 / 星空实验室 / 金矿圣水收集器 / 宝石矿井，
+//      对家乡村庄完全无效（包括正在家乡干活的小博），也不作用于夜世界对战胜利之星冷却
+//   5. 加速期间新建的项目同样被加速（这是全局时间流速变化，不是给单个项目加 buff）
+//   6. 升级时光钟楼期间无法使用加速；若加速进行中开始升级，加速立即中断且不补偿
+// 两个字段的语义均已由真实数据确认（同一村庄相隔 24 秒的两份快照）：
+//   clocktower_boost 是「本轮加速剩余」：用药水后出现，值 1794 ≈ 1800 秒 = 30 分钟，
+//     而 5 级钟楼的免费加速只有 22 分钟，因此它记录的是当前这一轮加速还剩多久，与来源无关
+//   clocktower_cooldown 是「冷却剩余」：22 小时 = 79200 秒，远超单次加速上限 1920 秒，
+//     实测 23399 / 22998 / 10160 都只能是冷却，不可能是本轮加速剩余
+//   两字段同时存在且互不影响：药水生效的那份数据里冷却仍在按 1 倍速递减（10160 → 10136），
+//     证实「药水不会重置或延长 22 小时冷却，两者是独立系统」
+
+import { DATA_CLOCK_TOWER } from './constants.uts'
+import { formatDuration, formatFinishTime } from '../common/format.uts'
+
+// 加速倍率：固定 10 倍，与钟楼等级无关
+export const CLOCK_BOOST_MULTIPLIER : number = 10
+// 一次完整冷却时长：22 小时
+export const CLOCK_COOLDOWN_SEC : number = 22 * 3600
+// 钟楼满级 10 级
+export const CLOCK_LEVEL_MAX : number = 10
+// 加速时长公式的基数与每级增量：12 + 2 × 等级（分钟）
+const CLOCK_DURATION_BASE_MIN : number = 12
+const CLOCK_DURATION_PER_LEVEL_MIN : number = 2
+
+// 时光钟楼药水的固定加速时长：30 分钟，与钟楼等级完全无关
+// 药水是独立系统：不受 22 小时冷却限制、可与免费加速同时生效、冷却期间也能喝
+// 两瓶叠加 = 时长翻倍到 60 分钟，倍率仍是 10 倍（不是 20 倍）；持有上限 5 瓶
+// 药水的效果最终体现为 boosts.clocktower_boost 变长，因此不需要单独的规则条目
+export const CLOCK_POTION_SEC : number = 30 * 60
+export const CLOCK_POTION_STACK_MAX : number = 5
+
+// 某等级的单次加速时长（秒）：12 + 2 × 等级 分钟
+export function clockBoostDurationSec(level : number) : number {
+	if (level <= 0) {
+		return 0
+	}
+	const lv = level > CLOCK_LEVEL_MAX ? CLOCK_LEVEL_MAX : level
+	return (CLOCK_DURATION_BASE_MIN + CLOCK_DURATION_PER_LEVEL_MIN * lv) * 60
+}
+
+// 加速对剩余时间的实际效果：把「按 1 倍速算的剩余工作量」换算成「现实还要等多久」
+// 公式：现实剩余 = max(工作量 / 倍率, 工作量 - (倍率 - 1) × 加速时长)
+//   - 加速能把整个项目跑完时，现实只需 工作量 / 10
+//   - 加速不够跑完时，加速段结束后按 1 倍速继续，净赚 (倍率 - 1) × 加速时长
+// 这是纯数学换算，供后续把时光钟楼接进升级列表时使用
+export function clockBoostedRemainSec(remainSec : number, boostSec : number) : number {
+	if (remainSec <= 0) {
+		return 0
+	}
+	if (boostSec <= 0) {
+		return remainSec
+	}
+	const bySpeed = remainSec / CLOCK_BOOST_MULTIPLIER
+	const bySegment = remainSec - (CLOCK_BOOST_MULTIPLIER - 1) * boostSec
+	return bySegment > bySpeed ? bySegment : bySpeed
+}
+
+export class ClockTower {
+	unlocked : boolean          // 是否已建造（1000039 存在）；建筑大师大本营 4 级前是地图西侧的废墟
+	level : number              // 钟楼等级 1~10，未建造时为 0
+	upgrading : boolean         // 是否正在升级：升级期间不能启动加速，进行中的加速会被中断且不补偿
+	boostMultiplier : number    // 加速倍率，固定 10
+	boostDurationSec : number   // 免费单次加速时长（秒），由等级决定
+	savedSec : number           // 免费单次实际节省（秒）= 加速时长 × (倍率 - 1)
+	boostRemainSec : number     // 本轮加速剩余秒数（免费或药水，来源不影响），0 表示没有加速在跑
+	boostFinishTs : number      // 本轮加速结束的绝对时间（0 表示没有加速）
+	boosting : boolean          // 是否正在加速中
+	cooldownTotalSec : number   // 一次完整冷却时长，固定 22 小时
+	cooldownRemainSec : number  // 冷却剩余秒数，0 表示没有冷却在跑
+	cooldownFinishTs : number   // 冷却结束的绝对时间（0 表示没有冷却）
+	cooling : boolean           // 是否在冷却中
+	ready : boolean             // 是否可启动免费加速：已建造、未升级、不在加速中、无冷却
+	stateText : string          // 状态文案：未建造 / 升级中 / 加速中 · 剩 29分 / 冷却中 · 6小时后可用 / 可启动
+	levelText : string          // 等级文案：「10级」/「未建造」
+	boostText : string          // 免费单次加速时长文案：「32分」
+	savedText : string          // 免费单次节省文案：「4小时48分」
+	boostRemainText : string    // 本轮加速剩余文案：「29分」，没有加速时为空
+	cooldownText : string       // 冷却结束文案：「今天 08:30」/「明天 08:30」，无冷却时为空
+
+	constructor(buildings2 : any[], boosts : any, ts : number, nowTs : number) {
+		this.boostMultiplier = CLOCK_BOOST_MULTIPLIER
+		this.cooldownTotalSec = CLOCK_COOLDOWN_SEC
+		this.upgrading = false
+		this.level = readClockTowerLevel(buildings2, this)
+		this.unlocked = this.level > 0
+		this.boostDurationSec = clockBoostDurationSec(this.level)
+		this.savedSec = this.boostDurationSec * (CLOCK_BOOST_MULTIPLIER - 1)
+		// 本轮加速剩余来自 boosts.clocktower_boost：字段缺失或 <= 0 都表示没有加速在跑
+		// 免费启动与药水都写这个字段，所以这里不区分来源，只关心「还剩多久」
+		this.boostRemainSec = readBoostRemain(boosts)
+		this.boosting = this.boostRemainSec > 0
+		this.boostFinishTs = this.boosting ? ts + this.boostRemainSec : 0
+		// 冷却剩余来自 boosts.clocktower_cooldown：字段缺失或 <= 0 都表示没有冷却在跑
+		this.cooldownRemainSec = readCooldownRemain(boosts)
+		this.cooling = this.cooldownRemainSec > 0
+		this.cooldownFinishTs = this.cooling ? ts + this.cooldownRemainSec : 0
+		// 加速中不能再启动免费加速（免费加速进行时冷却尚未开始，只看 cooldown 会误判成可启动）
+		// 但药水不受此限：药水是独立系统，加速中也能喝，这条只约束「免费启动」这一件事
+		this.ready = this.unlocked && !this.upgrading && !this.boosting && !this.cooling
+		this.stateText = makeStateText(this.unlocked, this.upgrading, this.boosting, this.boostRemainSec, this.cooling, this.cooldownRemainSec)
+		this.levelText = this.unlocked ? `${this.level}级` : '未建造'
+		this.boostText = this.boostDurationSec > 0 ? formatDuration(this.boostDurationSec) : ''
+		this.savedText = this.savedSec > 0 ? formatDuration(this.savedSec) : ''
+		this.boostRemainText = this.boosting ? formatDuration(this.boostRemainSec) : ''
+		this.cooldownText = this.cooling ? formatFinishTime(this.cooldownFinishTs, nowTs).text : ''
+	}
+
+	// 把某个升级项的「剩余工作量」换算成现实还要等多久，自动带上当前这轮加速
+	// 没有加速在跑时原样返回，调用方不需要判 boosting
+	boostedRemainSec(remainSec : number) : number {
+		return clockBoostedRemainSec(remainSec, this.boosting ? this.boostRemainSec : 0)
+	}
+
+	// 按当前时刻重算所有时间文案与状态
+	// 构造时算的是「数据快照时刻」的剩余，而首页每分钟都会重建一次，
+	// 数据放旧后加速 / 冷却可能已经走完，这里负责让文案递减并在到点时把状态切过去
+	refreshText(nowTs : number) {
+		if (this.boosting) {
+			const remain = this.boostFinishTs - nowTs
+			if (remain <= 0) {
+				// 加速已结束：冷却从加速结束开始算，数据里没有冷却就不补算
+				this.boosting = false
+				this.boostRemainSec = 0
+				this.boostRemainText = ''
+			} else {
+				this.boostRemainSec = remain
+				this.boostRemainText = formatDuration(remain)
+			}
+		}
+		if (this.cooling) {
+			const remain = this.cooldownFinishTs - nowTs
+			if (remain <= 0) {
+				this.cooling = false
+				this.cooldownRemainSec = 0
+				this.cooldownText = ''
+			} else {
+				this.cooldownRemainSec = remain
+				this.cooldownText = formatFinishTime(this.cooldownFinishTs, nowTs).text
+			}
+		}
+		// 状态与可启动标记最后重算：它们依赖上面三个状态的最新值
+		this.ready = this.unlocked && !this.upgrading && !this.boosting && !this.cooling
+		this.stateText = makeStateText(this.unlocked, this.upgrading, this.boosting, this.boostRemainSec, this.cooling, this.cooldownRemainSec)
+	}
+}
+
+// 读钟楼等级：取 1000039 的 lvl；顺带记录它是否正在升级（timer > 0）
+// 钟楼唯一，所以第一条命中的记录就是它
+function readClockTowerLevel(buildings2 : any[], tower : ClockTower) : number {
+	for (let i = 0; i < buildings2.length; i++) {
+		const b = buildings2[i] as any
+		if (b.data != DATA_CLOCK_TOWER) {
+			continue
+		}
+		const timer = b.timer as number
+		if (timer != null && timer > 0) {
+			tower.upgrading = true
+		}
+		if (b.lvl != null) {
+			return b.lvl as number
+		}
+		return 0
+	}
+	return 0
+}
+
+// 读本轮加速剩余秒数：字段缺失 / 非数字 / <= 0 一律视为没有加速
+function readBoostRemain(boosts : any) : number {
+	if (boosts == null) {
+		return 0
+	}
+	const v = boosts['clocktower_boost'] as number
+	if (v == null || v <= 0) {
+		return 0
+	}
+	return v
+}
+
+// 读冷却剩余秒数：字段缺失 / 非数字 / <= 0 一律视为没有冷却
+function readCooldownRemain(boosts : any) : number {
+	if (boosts == null) {
+		return 0
+	}
+	const v = boosts['clocktower_cooldown'] as number
+	if (v == null || v <= 0) {
+		return 0
+	}
+	return v
+}
+
+// 状态文案：未建造优先，其次升级中（会掐断加速），再次加速中，再次冷却中，最后可启动
+function makeStateText(unlocked : boolean, upgrading : boolean, boosting : boolean, boostRemain : number, cooling : boolean, cooldownRemain : number) : string {
+	if (!unlocked) {
+		return '未建造'
+	}
+	if (upgrading) {
+		return '升级中 · 无法启动加速'
+	}
+	if (boosting) {
+		return `加速中 · 剩 ${formatDuration(boostRemain)}`
+	}
+	if (cooling) {
+		return `冷却中 · ${formatDuration(cooldownRemain)}后可用`
+	}
+	return '可启动'
+}

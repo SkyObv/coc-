@@ -1,0 +1,24 @@
+// 主世界（家乡）升级项目名称表：读 static/magic-boosts.json 的三个「升级」分类
+// 解析逻辑已抽到 common/upgrade-catalog.uts，这里只保留主世界单例与对外函数
+// 对外导出签名保持不变，builder-info / lab-info / pet-info 不需要改动
+// 夜世界用 static/night-boosts.json 与自己的实例，与本表完全隔离
+
+import magicBoostConfig from '@/static/magic-boosts.json'
+import { UPGRADE_CATEGORIES } from './constants.uts'
+import { UpgradeCatalog, UpgradeMeta, createUpgradeCatalog } from '../common/upgrade-catalog.uts'
+
+export const CONFIG_NAME : string = 'static/magic-boosts.json'
+
+// 模块加载时解析一次，之后只读
+const mainCatalog : UpgradeCatalog = createUpgradeCatalog(magicBoostConfig, UPGRADE_CATEGORIES, CONFIG_NAME)
+
+// 按 data id 取升级项信息：查不到返回 null
+export function getUpgradeMeta(dataId : string) : UpgradeMeta | null {
+	return mainCatalog.getMeta(dataId)
+}
+
+// 按 data id 取显示名称：表里查到就用中文名，查不到就把 id 本身作为名称返回
+// 页面只调用这一个函数，因此「有名称显示名称、没名称显示 id」的逻辑只在这一处
+export function getUpgradeName(dataId : string) : string {
+	return mainCatalog.getName(dataId)
+}

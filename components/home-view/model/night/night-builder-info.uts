@@ -1,0 +1,103 @@
+// 夜世界（建筑大师基地）建筑工人类
+// 与主世界 BuilderInfo 的核心差异在「总数怎么算」：
+//   主世界 = 建筑工人小屋数 + B.O.B 小屋，夜世界 = 建筑大师恒 1 + 奥托哨所 + 博仔棚屋
+// 占用口径两边一致：建筑 / 英雄 / 陷阱三张表里 timer > 0 的实例各占 1 个工人（陷阱占工人已核实）
+// 夜世界没有帮手小屋，因此不调 applyHelperAssist（UpgradeItem 的 helper 分支靠 assisted 标志天然短路）
+
+import { UpgradeItem, countUnfinished } from '../common/upgrade-item.uts'
+import { DATA_BOTO_SHACK, DATA_NIGHT_WALL, DATA_OTTO_OUTPOST } from './constants.uts'
+import { getNightUpgradeName } from './night-config.uts'
+
+export class NightBuilderInfo {
+	busy : number        // 夜世界工作中的建筑工人数（未完成的升级实例数，如实统计，不做上限截断）
+	total : number       // 夜世界建筑工人总数（建筑大师 1 + 奥托哨所 + 博仔棚屋，上限 3）
+	idle : number        // 夜世界空闲建筑工人数（总数 - 工作中，最小为 0）
+	over : boolean       // 超编：占用数大于总数，页面据此把 n/m 标成警示色，用来发现游戏更新
+	list : UpgradeItem[] // 正在使用工人升级的项目列表（一条 = 占用 1 个工人）
+
+	constructor(buildings2 : any[], heroes2 : any[], traps2 : any[], ts : number, nowTs : number) {
+		// 列表里保留已完成项（显示"已完成"），但只有未完成项才真正占用工人
+		this.list = collectNightUpgrading(buildings2, heroes2, traps2, ts, nowTs)
+		this.total = countTotalBuilders(buildings2)
+		// 占用数如实保留：出现 4/3 说明"占工人的东西"比"统计出的工人总数"多，
+		// 这是发现游戏更新（新增建筑 / 新增工人来源 / 新增占工人机制）的被动探针，不做截断
+		const busy = countUnfinished(this.list)
+		this.busy = busy
+		this.over = busy > this.total
+		// 空闲数不显示负数：超编时归零，异常信息由 over 标记在界面上体现
+		this.idle = this.over ? 0 : this.total - busy
+	}
+}
+
+// 判断夜世界是否存在某个 data id 的建筑（只看存在性，不看 cnt：
+// 工人来源建筑都是唯一建筑，存在与否就决定加不加 1）
+function hasBuilding(buildings2 : any[], dataId : number) : boolean {
+	for (let i = 0; i < buildings2.length; i++) {
+		if ((buildings2[i] as any).data == dataId) {
+			return true
+		}
+	}
+	return false
+}
+
+// 夜世界建筑工人总数：
+// 建筑大师本人恒定 1（他住在建筑大师大本营里，没有独立的工人建筑，也不看大本营等级）
+// 奥托哨所存在 +1（第 2 个工人，建筑大师大本营 6 级解锁）
+// 博仔棚屋存在 +1（第 3 个工人，家乡 5 个工人小屋全解锁后花宝石建造）
+// 小博控制室（1000065）刻意不计入：它只影响家乡的第 6 个工人，不是夜世界工人来源
+function countTotalBuilders(buildings2 : any[]) : number {
+	let total = 1
+	if (hasBuilding(buildings2, DATA_OTTO_OUTPOST)) {
+		total += 1
+	}
+	if (hasBuilding(buildings2, DATA_BOTO_SHACK)) {
+		total += 1
+	}
+	return total
+}
+
+// 收集夜世界正在升级的项目（建筑 + 英雄 + 陷阱），每条 = 1 个工人
+// 判定只看 timer > 0（导出那一刻在升级）；是否已经完成由 finishTs 与当前时间比较得出
+// 城墙是唯一的例外：它用金币直接刷、不占工人，即使带 timer 也必须跳过
+// 陷阱占夜世界建筑工人（已核实），与建筑 / 英雄同一口径：任何一条 timer > 0 都算占用 1 个工人
+function collectNightUpgrading(buildings2 : any[], heroes2 : any[], traps2 : any[], ts : number, nowTs : number) : UpgradeItem[] {
+	const list : UpgradeItem[] = []
+	for (let i = 0; i < buildings2.length; i++) {
+		const b = buildings2[i] as any
+		const timer = b.timer as number
+		if (timer == null || timer <= 0) {
+			continue
+		}
+		// 城墙金币直刷，不占工人
+		if (b.data == DATA_NIGHT_WALL) {
+			continue
+		}
+		const lvl = b.lvl != null ? b.lvl as number : 0
+		// 建筑大师大本营自身升级同样占 1 个工人，不做特例
+		const id = `${b.data}`
+		list.push(new UpgradeItem(id, ts + timer, lvl, lvl + 1, nowTs, '', getNightUpgradeName(id)))
+	}
+	// 夜世界英雄（战斗机器 / 战斗直升机）升级占用建筑工人，与建筑同一口径
+	for (let i = 0; i < heroes2.length; i++) {
+		const h = heroes2[i] as any
+		const timer = h.timer as number
+		if (timer == null || timer <= 0) {
+			continue
+		}
+		const lvl = h.lvl != null ? h.lvl as number : 0
+		const id = `${h.data}`
+		list.push(new UpgradeItem(id, ts + timer, lvl, lvl + 1, nowTs, '', getNightUpgradeName(id)))
+	}
+	// 陷阱：traps2 与 buildings2 分开导出，不带 id 白名单，任何一条 timer > 0 都算一个工人（已核实占工人）
+	for (let i = 0; i < traps2.length; i++) {
+		const t = traps2[i] as any
+		const timer = t.timer as number
+		if (timer == null || timer <= 0) {
+			continue
+		}
+		const lvl = t.lvl != null ? t.lvl as number : 0
+		const id = `${t.data}`
+		list.push(new UpgradeItem(id, ts + timer, lvl, lvl + 1, nowTs, '', getNightUpgradeName(id)))
+	}
+	return list
+}

@@ -1,20 +1,23 @@
 // 首页数据的入口层：只负责「读文件 / 缓存 / 定时刷新 / 通知重建」
-// 具体的数据模型已拆到 model 目录，按职责分文件维护：
-//   model/constants.uts    常量（data id、帮手段时长、研究位数量）
-//   model/format.uts       时间格式化与通用取值工具
-//   model/upgrade-item.uts 单个升级项（含帮手加速 / 魔法物品加速推算）
-//   model/helper-info.uts  帮手小屋（建筑工人学徒 / 实验室助手）
-//   model/builder-info.uts 建筑工人（建筑 + 英雄升级）
-//   model/lab-info.uts     实验室（部队 / 攻城机器 / 法术）
-//   model/pet-info.uts     宠物屋
-//   model/magic-boost.uts  魔法物品规则（读 static/magic-boosts.json）
-//   model/home-date.uts    玩家数据对象与组装逻辑
+// 具体的数据模型已拆到 model 目录，按「共享 / 主世界 / 夜世界」三层分文件维护：
+//   model/home-date.uts          村庄级组装（主世界 + 夜世界挂在同一个对象上）
+//   model/common/constants.uts   主夜共用常量（帮手协助段 / 工作日）
+//   model/common/format.uts      时间格式化与通用取值工具
+//   model/common/upgrade-item.uts 通用升级项（含帮手加速 / 魔法物品加速推算）
+//   model/main/constants.uts     主世界常量（data id、研究位数量、配置分类名）
+//   model/main/helper-info.uts   帮手小屋（建筑工人学徒 / 实验室助手）
+//   model/main/builder-info.uts  建筑工人（建筑 + 英雄升级）
+//   model/main/lab-info.uts      实验室（部队 / 攻城机器 / 法术）
+//   model/main/pet-info.uts      宠物屋
+//   model/main/upgrade-catalog.uts 主世界升级项目名称表
+//   model/main/magic-boost.uts   主世界魔法物品规则（读 static/magic-boosts.json）
+//   model/night/                 夜世界（建筑大师基地）专属逻辑，与主世界完全隔离
 
 import { ref } from 'vue'
 import { DATA_DIR, getDataFilePath } from '@/utils/userdata.uts'
 import { HomeDate, buildHomeDate } from './model/home-date.uts'
 import { nameOf } from './village-name.uts'
-import { nowSeconds } from './model/format.uts'
+import { nowSeconds } from './model/common/format.uts'
 
 // 响应式列表：有几个数据文件就创建几个 HomeDate 对象
 export const homeList = ref<HomeDate[]>([])

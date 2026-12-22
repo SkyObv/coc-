@@ -1,0 +1,45 @@
+// 夜世界（建筑大师基地）实验室类
+// 与主世界 LabInfo 的差异：夜世界只有一座星空实验室，且只研究部队
+//   - 研究位固定 1 个（同一时刻只能研究一项），与主世界一致
+//   - 只读 units2 一张表：夜世界导出数据里没有 spells2 / siege_machines2 这两张表
+//   - 研究不占用建筑工人（与主世界一致），因此这里的占用只影响研究位，不影响 NightBuilderInfo
+// 夜世界没有实验室助手，因此不调 applyHelperAssist
+
+import { UpgradeItem, countUnfinished } from '../common/upgrade-item.uts'
+import { NIGHT_LAB_SLOT_TOTAL } from './constants.uts'
+import { getNightUpgradeName } from './night-config.uts'
+
+export class NightLabInfo {
+	busy : number        // 已占用的研究位（未完成的研究条数，如实统计，不做上限截断）
+	total : number       // 研究位总数，固定 1
+	idle : number        // 空闲研究位（总数 - 占用，最小为 0）
+	over : boolean       // 超编：研究条数大于研究位总数，页面据此把 n/m 标成警示色
+	list : UpgradeItem[] // 正在研究的项目列表（不占建筑工人）
+
+	constructor(units2 : any[], ts : number, nowTs : number) {
+		this.list = collectNightLabUpgrading(units2, ts, nowTs)
+		this.total = NIGHT_LAB_SLOT_TOTAL
+		// 与建筑工人同一口径：占用数如实保留，出现 2/1 说明研究位统计和实际对不上
+		const busy = countUnfinished(this.list)
+		this.busy = busy
+		this.over = busy > NIGHT_LAB_SLOT_TOTAL
+		this.idle = this.over ? 0 : NIGHT_LAB_SLOT_TOTAL - busy
+	}
+}
+
+// 夜世界实验室研究：只处理 units2，判定只看 timer > 0，完成时间 = 数据 timestamp + timer
+// 名称按 data id 去「实验室升级」表里查（night-boosts.json 已填 4000031~4000038 / 4000041 / 4000042 / 4000070 / 4000106），查不到仍退回 id 本身
+function collectNightLabUpgrading(units2 : any[], ts : number, nowTs : number) : UpgradeItem[] {
+	const list : UpgradeItem[] = []
+	for (let i = 0; i < units2.length; i++) {
+		const u = units2[i] as any
+		const timer = u.timer as number
+		if (timer == null || timer <= 0) {
+			continue
+		}
+		const lvl = u.lvl != null ? u.lvl as number : 0
+		const id = `${u.data}`
+		list.push(new UpgradeItem(id, ts + timer, lvl, lvl + 1, nowTs, '部队', getNightUpgradeName(id)))
+	}
+	return list
+}

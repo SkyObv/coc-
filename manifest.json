@@ -3,7 +3,7 @@
 	"appid": "__UNI__80F8511",
 	"description": "",
 	"versionName": "1.0.0",
-	"versionCode": "3",
+	"versionCode": "4",
 	"uni-app-x": {
 		"vapor": true,
 		"styleIsolationVersion": "2",

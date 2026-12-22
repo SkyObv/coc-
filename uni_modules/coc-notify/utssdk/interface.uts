@@ -73,6 +73,27 @@ export type RequestIgnoreBatteryOptimizations = () => void
 export type OpenAutoStartSettings = () => boolean
 
 /**
+ * 打开厂商的「后台高耗电 / 后台耗电管理」页
+ * 返回 true 表示已打开厂商自己的页面；false 表示退到了系统电池优化列表
+ */
+export type OpenHighPowerSettings = () => boolean
+
+/**
+ * 打开厂商安全管家（i管家 / 手机管家）首页
+ * 后台冻结没有公开的开关入口，只能在厂商管家内手动关闭，这里只负责把用户带到门口
+ * 返回 true 表示已打开管家首页；false 表示本机没有可识别的管家，已兜底打开应用信息页
+ */
+export type OpenVendorManagerApp = () => boolean
+
+/**
+ * 补发「已到点但系统没送达」的提醒
+ * 国产 ROM 会在应用退到后台后冻结进程（vivo fast_freezer），此时到点的闹钟广播会被系统暂存、
+ * 直到应用被重新打开才投递，用户在这段时间里看不到任何通知。
+ * 该函数在应用每次回到前台时调用：把已过期的待提醒记录立即弹出来并清理，返回补发条数。
+ */
+export type FlushMissedNotifies = () => number
+
+/**
  * 闹钟登记方式
  * exact      ：setExactAndAllowWhileIdle，普通精确闹钟，不占用状态栏闹钟图标
  * alarmClock ：setAlarmClock，系统级闹钟，Doze 与多数 ROM 的清理策略下存活率更高，

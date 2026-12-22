@@ -1,9 +1,10 @@
-// 通用：单个升级项
+// 通用：单个升级项（主世界与夜世界共用，不含任何世界专属分支）
 // 建筑 / 英雄 / 部队 / 攻城机器 / 法术 / 宠物 的升级项共用这一个类
 // 注意：json 中的 gear_up 只是"该建筑已完成改装"的永久状态标记，
 // 带 timer 时表示这个已改装好的建筑正在正常升级，等级照常 +1
 // 时间处理：以「绝对完成时间 finishTs」为唯一真相，剩余时间每次刷新时用当前时间现算，
 // 因此数据放多久都不会出现"剩余时间不减少"或"过了完成时间还显示剩余时间"的问题
+// 夜世界不调用 applyHelperAssist（没有帮手小屋），helper 相关逻辑靠 assisted 标志天然短路
 
 import { formatDuration, formatFinishTime, pickFinishTs } from './format.uts'
 import { HELPER_MAX_CYCLES, HELPER_SEGMENT_SEC, HELPER_WORKDAY_COOL_SEC, HELPER_WORKDAY_SEC } from './constants.uts'
@@ -13,6 +14,8 @@ export class UpgradeItem {
 	name : string        // 显示名称：优先取名称表的中文名（主世界建筑表），表里没有则等于 id
 	category : string    // 分类文本：部队 / 攻城机器 / 法术 / 宠物；建筑与英雄升级为空字符串
 	finishTs : number    // 绝对完成时间（秒级时间戳 = 数据 timestamp + timer），唯一真相
+	dataTs : number      // 数据快照时刻（json 中的 timestamp）：timer 是这一时刻的剩余工作量，
+	                     // 加速推算必须以此为基准，不能用「当前时刻」，否则数据放旧后整段加速会被漏算
 	fromLevel : number   // 升级前等级（json 中的当前等级）
 	toLevel : number     // 升级后等级（当前等级 + 1）
 	upgradeTime : string // 剩余时间文本（由 finishTs 与当前时间实时计算）
@@ -36,7 +39,6 @@ export class UpgradeItem {
 	boostMultiplier : number    // 加速倍数（总速，4 表示 1 小时推进 4 小时）
 	boostEndTs : number         // 魔法物品增益的结束时间（0 表示没有生效）
 	boostFinishTs : number      // 魔法物品加速后的完成时间（0 表示未生效 / 算不出）
-	boostTag : string           // 页面徽标文字：研究浓汤 4倍 · 剩 59分
 	effectiveFinishTs : number  // 最终生效的完成时间：三种来源里取最早的
 
 	constructor(id : string, finishTs : number, fromLevel : number, toLevel : number, nowTs : number, category : string = '', name : string = '') {
@@ -45,6 +47,8 @@ export class UpgradeItem {
 		this.name = name.length > 0 ? name : id
 		this.category = category
 		this.finishTs = finishTs
+		// 默认等于完成时间：没传快照时刻时退化为「当前时刻」，与旧行为一致
+		this.dataTs = 0
 		this.fromLevel = fromLevel
 		this.toLevel = toLevel
 		this.upgradeTime = ''
@@ -66,7 +70,6 @@ export class UpgradeItem {
 		this.boostMultiplier = 0
 		this.boostEndTs = 0
 		this.boostFinishTs = 0
-		this.boostTag = ''
 		this.effectiveFinishTs = finishTs
 		this.refresh(nowTs)
 	}
@@ -76,7 +79,6 @@ export class UpgradeItem {
 	refresh(nowTs : number) {
 		this.finished = this.finishTs - nowTs <= 0
 		this.refreshAssist(nowTs)
-		this.refreshBoost(nowTs)
 		const base = pickFinishTs(this.assistFinishTs, this.boostFinishTs, this.finishTs)
 		this.effectiveFinishTs = base
 		const remain = base - nowTs
@@ -85,26 +87,6 @@ export class UpgradeItem {
 		const label = formatFinishTime(base, nowTs)
 		this.finishTime = label.text
 		this.finishSoon = label.soon
-	}
-
-	// 魔法物品徽标：把「还剩多久」现算进文案，每分钟重建时自动递减
-	// 剩余时长必须以 boostEndTs 为基准现算，不能在 applyMagicBoost 里写死，
-	// 否则同一份数据放着不动时徽标上的剩余时间不会变化
-	refreshBoost(nowTs : number) {
-		if (!this.boosted) {
-			this.boostTag = ''
-			return
-		}
-		// 物品名里已经带倍率的（如「建筑工人大餐（24 倍）」）就不再重复写倍率，避免徽标过长
-		const multText = this.boostName.indexOf('倍') >= 0 ? '' : ` ${this.boostMultiplier}倍`
-		const remain = this.boostEndTs - nowTs
-		// 增益已结束：boostFinishTs 保留（它是导入那一刻算出的最终完成时间，
-		// 已经包含增益结束后按 1 倍速继续推进的部分，仍然有效），只把徽标改成已结束
-		if (remain <= 0) {
-			this.boostTag = `${this.boostName}${multText} · 已结束`
-			return
-		}
-		this.boostTag = `${this.boostName}${multText} · 剩 ${formatDuration(remain)}`
 	}
 
 	// 帮手加速推算：升级本身由建筑工人 / 实验室按 1x 持续推进，帮手只在协助段内额外加速
@@ -119,7 +101,11 @@ export class UpgradeItem {
 			this.assistTag = ''
 			return
 		}
-		const activeRemain = this.assistActiveEndTs > 0 ? this.assistActiveEndTs - nowTs : 0
+		// 加速段与工作量的基准必须是「数据快照时刻」，不能用当前时刻：
+		// finishTs 里的 timer 是快照时刻的剩余工作量；若拿当前时刻当基准，
+		// 一旦数据放旧、加速段早已走完，就会被判成「不在加速段」而把整段加速彻底漏算
+		const baseTs = this.dataTs > 0 ? this.dataTs : nowTs
+		const activeRemain = this.assistActiveEndTs > 0 ? this.assistActiveEndTs - baseTs : 0
 		// 推算不出加速时，徽标只说明指派方式
 		this.assistTag = this.assistRecurrent ? '一直指派' : '指派一次'
 		// 已完成 / 等级 1（1 小时只推进 1 小时，等于没有加速）→ 不做推算
@@ -130,8 +116,8 @@ export class UpgradeItem {
 		if (activeRemain <= 0 && !this.assistRecurrent) {
 			return
 		}
-		// work = 剩余工作量（按 1x 工人速度折算的秒数）
-		let work = this.finishTs - nowTs
+		// work = 剩余工作量（按 1x 工人速度折算的秒数），以快照时刻为起点
+		let work = this.finishTs - baseTs
 		if (work <= 0) {
 			return
 		}
@@ -143,7 +129,7 @@ export class UpgradeItem {
 		if (workdayEndTs <= 0) {
 			return
 		}
-		let cursor = nowTs
+		let cursor = baseTs
 		let finish = 0
 		let cycles = 0
 		// 第一段：帮手此刻正在加速，剩余 activeRemain 秒按 N 倍推进
@@ -248,22 +234,25 @@ export class UpgradeItem {
 	// 魔法物品加速（研究药水 / 研究浓汤等）
 	// 规则：增益生效期间按 multiplier 倍速推进，增益结束后恢复 1 倍速
 	// work 是剩余工作量（按 1 倍速折算的秒数），增益窗口内能多推进 (multiplier - 1) 倍
-	applyMagicBoost(name : string, multiplier : number, boostEndTs : number, nowTs : number) {
+	applyMagicBoost(name : string, multiplier : number, boostEndTs : number, dataTs : number, nowTs : number) {
 		if (multiplier <= 1) {
 			return
 		}
-		const work = this.finishTs - nowTs
+		this.dataTs = dataTs
+		// 工作量与增益窗口都以数据快照时刻为基准，理由同 refreshAssist：
+		// 数据放旧后增益窗口可能已经整体走完，若以当前时刻为准会直接判定「已过期」而漏算整段加速
+		const work = this.finishTs - dataTs
 		if (work <= 0) {
 			return
 		}
-		const boostRemain = boostEndTs - nowTs
+		const boostRemain = boostEndTs - dataTs
 		if (boostRemain <= 0) {
 			return
 		}
 		let finish = 0
 		if (work <= boostRemain * multiplier) {
 			// 增益窗口内就能干完：剩余时间按倍数缩短
-			finish = nowTs + Math.ceil(work / multiplier)
+			finish = dataTs + Math.ceil(work / multiplier)
 		} else {
 			// 增益结束后剩下的工作量按 1 倍速继续推进
 			finish = boostEndTs + (work - boostRemain * multiplier)
@@ -304,6 +293,7 @@ export function applyHelperAssist(item : UpgradeItem, rec : any, ts : number, he
 		return
 	}
 	item.assisted = true
+	item.dataTs = ts
 	item.assistSpeed = helperLevel
 	item.assistRecurrent = recurrent
 	item.assistWorkdayEndTs = helperWorkdayRemain > 0 ? ts + helperWorkdayRemain : 0

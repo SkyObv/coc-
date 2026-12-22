@@ -1,0 +1,41 @@
+// 夜世界（建筑大师基地）专属常量：data id / 配置分类名
+// 与 model/main/constants.uts 完全隔离：两边的 id 区间互相穿插（1000033~1000082 里主世界已占 9 条），
+// 不能共用一份常量表，否则看代码时分不清某个 id 属于哪个世界
+
+// 夜世界建筑工人的三个来源
+// 1000034 = 建筑大师大本营（Builder Hall）：建筑大师本人住在这里，恒提供 1 个工人，没有专属工人建筑
+// 1000078 = 奥托哨所（O.T.T.O's Outpost）：存在即额外提供 1 个工人（第 2 个），建筑大师大本营 6 级解锁
+// 1000047 = 博仔棚屋（B.O.T.O's Shack）：存在即额外提供 1 个工人（第 3 个），家乡 5 个工人小屋全解锁后花宝石建造
+export const DATA_NIGHT_BUILDER_HALL : number = 1000034
+export const DATA_OTTO_OUTPOST : number = 1000078
+export const DATA_BOTO_SHACK : number = 1000047
+
+// 1000065 = 小博控制室（B.O.B Control）：**不计入夜世界工人**
+// 它升到 5 级后小博前往家乡村庄，成为家乡的第 6 个工人（对应主世界的 B.O.B 小屋 1000064）
+// 这是最容易算错的一处：看到「控制室」就当成夜世界工人来源，会把工人总数多算 1
+export const DATA_BOB_CONTROL : number = 1000065
+
+// 1000033 = 夜世界城墙：用金币直接刷，不占用建筑工人
+// 导出数据里它通常以 cnt 聚合出现（lvl2 cnt115 / lvl3 cnt60），不带 timer；
+// 但若某次导出恰好录到城墙升级，会带 timer，统计工人时必须排除，否则会把空闲工人算成 0
+export const DATA_NIGHT_WALL : number = 1000033
+
+// 1000039 = 时光钟楼（Clock Tower）：建筑大师大本营 4 级解锁（初始是地图西侧的废墟，需要修复）
+// 等级 1~10，lvl 即钟楼等级；它的机制与加速规则见 clock-tower.uts
+export const DATA_CLOCK_TOWER : number = 1000039
+
+// 夜世界实验室固定 1 个研究位：建筑大师基地只有一座实验室，同时只能研究一项
+export const NIGHT_LAB_SLOT_TOTAL : number = 1
+
+// static/night-boosts.json 的顶层分类名
+// 名字与主世界那份同名同结构，但指向另一份配置文件、另一套 id 空间，解析代码复用 common/ 的引擎
+export const CATEGORY_BOOST : string = '增益物品'
+export const CATEGORY_BUILDER_UPGRADE : string = '建筑工人升级'
+export const CATEGORY_LAB_UPGRADE : string = '实验室升级'
+// 夜世界没有宠物屋，「宠物升级」只为与主世界结构保持一致，正常留空即可
+export const CATEGORY_PET_UPGRADE : string = '宠物升级'
+export const UPGRADE_CATEGORIES : string[] = [
+	CATEGORY_BUILDER_UPGRADE,
+	CATEGORY_LAB_UPGRADE,
+	CATEGORY_PET_UPGRADE
+]

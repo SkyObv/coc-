@@ -1,0 +1,439 @@
+// 加速引擎：主世界与夜世界共用的一份实现
+// 职责边界：只做「规则解析 → 命中判定 → 叠加裁决 → 套用到升级列表 → 生成分类信息」
+// 不 import 任何世界的配置、常量或名称表，全部由调用方传入，
+// 因此两个世界各自建一个 BoostRuleSet 实例即可，互不影响（连日志去重都是按实例记的）
+
+import { UpgradeItem } from './upgrade-item.uts'
+import { formatDuration } from './format.uts'
+
+// 加速目标归一后的取值：配置里写 lab / 实验室 / 研究室 都归成 lab，
+// builder / hero / 建筑工人 / 英雄 都归成 builder，pet / 宠物 / 宠物小屋 都归成 pet
+// 两个世界的目标词汇完全一致（夜世界没有宠物屋，只是不传 pet 槽位而已）
+export const TARGET_BUILDER : string = 'builder'
+export const TARGET_LAB : string = 'lab'
+export const TARGET_PET : string = 'pet'
+
+// 目标名称归一：英文 id 与中文写法都接受，无法识别时返回空串
+function normalizeTarget(t : string) : string {
+	if (t == TARGET_LAB || t == '实验室' || t == '研究室') {
+		return TARGET_LAB
+	}
+	if (t == TARGET_PET || t == '宠物' || t == '宠物小屋') {
+		return TARGET_PET
+	}
+	if (t == TARGET_BUILDER || t == 'hero' || t == '建筑工人' || t == '英雄') {
+		return TARGET_BUILDER
+	}
+	return ''
+}
+
+// 单条加速规则（对应配置「增益物品」分类里的一件物品）
+export class BoostRule {
+	id : string           // 物品 id，同时也是 boosts 里的字段名
+	ids : string[]        // 全部可用于查找的字段名：id 排第一，其余来自配置里的 ids 别名
+	name : string         // 物品名称，用于页面展示
+	imgPath : string      // 图标路径，未配置时为 none
+	category : string     // 所属分类，如「增益物品」
+	duration : number     // 单次增益时长（秒），仅用于反推使用时刻，实际剩余时长以 boosts 值为准
+	multiplier : number   // 加速倍数（总速）
+	targets : string[]    // 配置里原始写的加速目标，仅用于日志排查
+	normTargets : string[] // 归一后的加速目标（builder / lab / pet），真正参与判定
+
+	constructor(id : string, ids : string[], name : string, imgPath : string, category : string, duration : number, multiplier : number, targets : string[], normTargets : string[]) {
+		this.id = id
+		this.ids = ids
+		this.name = name
+		this.imgPath = imgPath
+		this.category = category
+		this.duration = duration
+		this.multiplier = multiplier
+		this.targets = targets
+		this.normTargets = normTargets
+	}
+}
+
+// 某个槽位（分类）当前生效的增益物品
+// 一件药水对该分类下所有升级项同时生效，所以只在分类顶部显示一条，
+// 不再给每个升级项各挂一个内容完全相同的徽标
+export class BoostInfo {
+	active : boolean    // 是否有增益生效：模板只判这一个字段，其余字段在 false 时为空
+	name : string       // 物品名，如「建筑工人大餐」
+	imgPath : string    // 图标路径，none 表示没有图
+	multiplier : number // 加速倍数（总速）
+	boostEndTs : number // 增益结束的绝对时间（秒级）
+	title : string      // 主文案：「建筑工人大餐 2倍」
+	detail : string     // 副文案：「剩 34分」
+
+	constructor(active : boolean, name : string, imgPath : string, multiplier : number, boostEndTs : number, title : string, detail : string) {
+		this.active = active
+		this.name = name
+		this.imgPath = imgPath
+		this.multiplier = multiplier
+		this.boostEndTs = boostEndTs
+		this.title = title
+		this.detail = detail
+	}
+}
+
+// 没有增益时的空对象：调用方始终持有实例，模板因此不需要判空
+export function emptyBoostInfo() : BoostInfo {
+	return new BoostInfo(false, '', '', 0, 0, '', '')
+}
+
+// 按规则生成分类顶部的增益信息
+// 剩余时长按当前时刻现算：列表每分钟重建一次，文案随之递减
+function makeBoostInfo(rule : BoostRule, boostEndTs : number, nowTs : number) : BoostInfo {
+	const remain = boostEndTs - nowTs
+	// 增益已结束就不再显示：分类顶部这条信息的意义是「此刻正在被加速」，
+	// 已经过期的药水留在顶部只会让用户以为还在生效
+	if (remain <= 0) {
+		return emptyBoostInfo()
+	}
+	// 物品名里已经带倍率的（如「建筑工人大餐（24 倍）」）就不再重复写倍率，避免文案过长
+	const multText = rule.name.indexOf('倍') >= 0 ? '' : ` ${rule.multiplier}倍`
+	return new BoostInfo(true, rule.name, rule.imgPath, rule.multiplier, boostEndTs, `${rule.name}${multText}`, `剩 ${formatDuration(remain)}`)
+}
+
+// 一个世界的全部加速规则与解析状态
+// 全部状态都收进实例：两个世界各持一份，日志去重与忽略名单不会串台
+export class BoostRuleSet {
+	configName : string                   // 配置文件路径，只用于提示文案
+	rules : BoostRule[]                   // 全部规则（按配置顺序）
+	ruleById : Map<string, BoostRule>     // 字段名 → 规则，O(1) 命中，重复字段名在解析时拦截
+	ignore : string[]                     // 配置里 ignore 名单：不参与计算也不需要提示的字段
+	quietKeys : string[]                  // 代码登记的静默字段：通常是另一个世界的字段名
+	warned : string[]                     // 已提示过的未知字段，避免每分钟刷新重复打日志
+	conflictWarned : string[]             // 已提示过的叠加失效组合，同样只提示一次
+
+	constructor(configName : string) {
+		this.configName = configName
+		this.rules = []
+		this.ruleById = new Map<string, BoostRule>()
+		this.ignore = []
+		this.quietKeys = []
+		this.warned = []
+		this.conflictWarned = []
+	}
+
+	// 登记「本世界不关心、也不需要提示」的字段名
+	// 两个世界的 boosts 是同一个对象，对方世界的字段必然会出现在这里，
+	// 用这个方法登记后，两边新增药水都不需要手工同步 ignore 名单
+	addQuietKeys(keys : string[]) {
+		for (let i = 0; i < keys.length; i++) {
+			const k = keys[i]
+			if (k == null || k.length == 0) {
+				continue
+			}
+			let dup = false
+			for (let j = 0; j < this.quietKeys.length; j++) {
+				if (this.quietKeys[j] == k) {
+					dup = true
+					break
+				}
+			}
+			if (!dup) {
+				this.quietKeys.push(k)
+			}
+		}
+	}
+
+	// 是否属于「跳过且不提示」的字段
+	isQuiet(id : string) : boolean {
+		for (let i = 0; i < this.ignore.length; i++) {
+			if (this.ignore[i] == id) {
+				return true
+			}
+		}
+		for (let i = 0; i < this.quietKeys.length; i++) {
+			if (this.quietKeys[i] == id) {
+				return true
+			}
+		}
+		return false
+	}
+
+	// 按字段名查规则：查不到返回 null
+	ruleOf(id : string) : BoostRule | null {
+		const rule = this.ruleById.get(id)
+		return rule != null ? rule : null
+	}
+}
+
+// 解析单条物品：分类名 + 物品名（作为键）+ 物品内容
+// id 与 name 都允许缺省：缺 id 时用物品名当 id，缺 name 时用物品名当显示名
+// ids 是可选的字段名别名数组：同一件物品在不同版本 / 不同抓包工具里字段名可能不一样，
+// 把候选名都列上，命中任意一个即可；id 会自动排在最前面，重复名会被去掉
+function parseBoostItem(set : BoostRuleSet, category : string, itemName : string, rawItem : any) {
+	if (rawItem == null) {
+		console.log(`增益物品「${itemName}」配置为空，已跳过`)
+		return
+	}
+	const idRaw = rawItem['id'] as string | null
+	const id = idRaw != null && idRaw.length > 0 ? idRaw : itemName
+	const nameRaw = rawItem['name'] as string | null
+	const name = nameRaw != null && nameRaw.length > 0 ? nameRaw : itemName
+	const multiplier = rawItem['multiplier'] as number
+	if (multiplier == null || multiplier <= 1) {
+		console.log(`增益物品「${name}」的加速倍数无效，已跳过`)
+		return
+	}
+	const duration = rawItem['duration'] != null ? rawItem['duration'] as number : 0
+	// 图标路径缺省时统一写 none，与升级项目名称表保持一致，模板可据此判断是否渲染图标
+	const imgRaw = rawItem['img_path'] as string | null
+	const imgPath = imgRaw != null && imgRaw.length > 0 ? imgRaw : 'none'
+	const targetArr = rawItem['targets'] as any[] | null
+	const targets : string[] = []
+	const normTargets : string[] = []
+	if (targetArr != null) {
+		for (let i = 0; i < targetArr.length; i++) {
+			const t = targetArr[i] as string
+			if (t == null || t.length == 0) {
+				continue
+			}
+			targets.push(t)
+			// 目标归一在解析期完成：运行期只做字符串比较，且无法识别的目标只在加载时提示一次
+			const norm = normalizeTarget(t)
+			if (norm.length == 0) {
+				console.log(`增益物品「${name}」配置了未知的加速目标 ${t}，该目标已忽略`)
+				continue
+			}
+			let dup = false
+			for (let j = 0; j < normTargets.length; j++) {
+				if (normTargets[j] == norm) {
+					dup = true
+					break
+				}
+			}
+			if (!dup) {
+				normTargets.push(norm)
+			}
+		}
+	}
+	if (targets.length == 0) {
+		console.log(`增益物品「${name}」没有配置加速目标，已跳过`)
+		return
+	}
+	if (normTargets.length == 0) {
+		console.log(`增益物品「${name}」的加速目标全部无法识别，已跳过`)
+		return
+	}
+	// 收集全部字段名：id 优先，其后是 ids 里的别名，同名只留第一次出现的
+	const ids : string[] = [id]
+	const aliasArr = rawItem['ids'] as any[] | null
+	if (aliasArr != null) {
+		for (let i = 0; i < aliasArr.length; i++) {
+			const a = aliasArr[i] as string
+			if (a == null || a.length == 0) {
+				continue
+			}
+			let dup = false
+			for (let j = 0; j < ids.length; j++) {
+				if (ids[j] == a) {
+					dup = true
+					break
+				}
+			}
+			if (!dup) {
+				ids.push(a)
+			}
+		}
+	}
+	// 任一字段名已被别的物品占用就整条跳过，避免同一字段被两件物品重复解释
+	for (let i = 0; i < ids.length; i++) {
+		if (set.ruleById.has(ids[i])) {
+			console.log(`增益物品「${name}」的字段名 ${ids[i]} 与已有物品重复，已跳过`)
+			return
+		}
+	}
+	const rule = new BoostRule(id, ids, name, imgPath, category, duration, multiplier, targets, normTargets)
+	set.rules.push(rule)
+	for (let i = 0; i < ids.length; i++) {
+		set.ruleById.set(ids[i], rule)
+	}
+}
+
+// 解析整份配置：只处理「增益物品」这一个分类
+// ignore 是根节点的忽略名单（不是升级加速的字段，如另一个世界的冷却字段）
+// 其它分类（升级项目名称表）字段结构不同，由 upgrade-catalog.uts 解析，这里不碰
+export function parseBoostRuleSet(raw : any, category : string, configName : string) : BoostRuleSet {
+	const set = new BoostRuleSet(configName)
+	if (raw == null) {
+		return set
+	}
+	const ignoreArr = raw['ignore'] as any[] | null
+	if (ignoreArr != null) {
+		for (let i = 0; i < ignoreArr.length; i++) {
+			const k = ignoreArr[i] as string
+			if (k != null && k.length > 0) {
+				set.ignore.push(k)
+			}
+		}
+	}
+	const catValue = raw[category]
+	if (catValue == null) {
+		return set
+	}
+	const itemNames = UTSJSONObject.keys(catValue as UTSJSONObject)
+	for (let i = 0; i < itemNames.length; i++) {
+		const itemName = itemNames[i]
+		parseBoostItem(set, category, itemName, catValue[itemName])
+	}
+	return set
+}
+
+// 一个加速目标槽位：target 是归一后的目标名，list 是这一类要加速的升级项
+// 结果写回 info 字段，调用方按槽位读取即可，不需要引擎返回固定结构
+export class BoostSlot {
+	target : string          // builder / lab / pet
+	list : UpgradeItem[]     // 该目标下的全部升级项
+	info : BoostInfo         // 该目标当前生效的增益信息，未生效时为空对象
+
+	constructor(target : string, list : UpgradeItem[]) {
+		this.target = target
+		this.list = list
+		this.info = emptyBoostInfo()
+	}
+}
+
+// 一条生效中的增益物品：整理成「作用目标 + 生效区间 + 使用时刻」，供叠加判定使用
+// usedAtTs 是推算出的使用时刻（= 生效结束时刻 - 物品时长），用来判断谁先用
+class BoostCandidate {
+	rule : BoostRule
+	boostEndTs : number
+	usedAtTs : number
+
+	constructor(rule : BoostRule, boostEndTs : number, usedAtTs : number) {
+		this.rule = rule
+		this.boostEndTs = boostEndTs
+		this.usedAtTs = usedAtTs
+	}
+}
+
+// 两组目标是否有交集：有交集就说明作用对象重叠
+function hasOverlap(a : string[], b : string[]) : boolean {
+	for (let i = 0; i < a.length; i++) {
+		for (let j = 0; j < b.length; j++) {
+			if (a[i] == b[j]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// 按使用时刻从早到晚排序：先用的排在前面，叠加判定时先到先占
+function sortCandidatesByUsedAt(list : BoostCandidate[]) {
+	for (let i = 1; i < list.length; i++) {
+		const cur = list[i]
+		let j = i - 1
+		while (j >= 0 && list[j].usedAtTs > cur.usedAtTs) {
+			list[j + 1] = list[j]
+			j--
+		}
+		list[j + 1] = cur
+	}
+}
+
+// 目标重叠时的提示：只在第一次出现时打日志，避免每分钟刷新重复刷屏
+function warnConflict(set : BoostRuleSet, loser : string, winner : string) {
+	const key = `${loser}<-${winner}`
+	for (let i = 0; i < set.conflictWarned.length; i++) {
+		if (set.conflictWarned[i] == key) {
+			return
+		}
+	}
+	set.conflictWarned.push(key)
+	console.log(`增益物品「${loser}」与「${winner}」作用目标重叠，按官方规则不叠加：后用的「${loser}」已整体失效，倍率按「${winner}」计算`)
+}
+
+// 把一条规则套到一张升级列表上
+// dataTs 为数据快照时刻，是 timer 与增益窗口的共同基准，必须原样传下去
+function applyBoostToList(list : UpgradeItem[], rule : BoostRule, boostEndTs : number, dataTs : number, nowTs : number) {
+	for (let i = 0; i < list.length; i++) {
+		list[i].applyMagicBoost(rule.name, rule.multiplier, boostEndTs, dataTs, nowTs)
+	}
+}
+
+// 应用 boosts 里的全部增益物品：
+// 按 id 命中配置的物品套用到对应槽位；没见过的字段跳过并提示一次，不影响现有推算
+// 同一目标上多个增益时按官方规则不叠加：先用的生效，后用的整条忽略
+// 结果写入各槽位的 info 字段，供页面在分类顶部显示
+export function applyBoosts(set : BoostRuleSet, slots : BoostSlot[], boosts : any, ts : number, nowTs : number) {
+	if (boosts == null) {
+		return
+	}
+	const candidates : BoostCandidate[] = []
+	for (let i = 0; i < set.rules.length; i++) {
+		const rule = set.rules[i]
+		// 按别名顺序找第一个有值的字段：同一件物品只要命中任一个字段名就算生效
+		let remain : number = 0
+		for (let k = 0; k < rule.ids.length; k++) {
+			const v = boosts[rule.ids[k]] as number
+			if (v != null && v > 0) {
+				remain = v
+				break
+			}
+		}
+		if (remain <= 0) {
+			continue
+		}
+		const boostEndTs = ts + remain
+		// 使用时刻 = 生效结束时刻 - 物品时长；时长缺省时退回结束时刻（视为最后使用，排在后面）
+		const usedAtTs = rule.duration > 0 ? boostEndTs - rule.duration : boostEndTs
+		candidates.push(new BoostCandidate(rule, boostEndTs, usedAtTs))
+	}
+	sortCandidatesByUsedAt(candidates)
+	const accepted : BoostCandidate[] = []
+	for (let i = 0; i < candidates.length; i++) {
+		const c = candidates[i]
+		let conflict : BoostCandidate | null = null
+		for (let j = 0; j < accepted.length; j++) {
+			if (hasOverlap(c.rule.normTargets, accepted[j].rule.normTargets)) {
+				conflict = accepted[j]
+				break
+			}
+		}
+		// 目标与已生效的增益重叠 → 这条是「后用的」，按官方规则整体失效，不做任何加速
+		if (conflict != null) {
+			warnConflict(set, c.rule.name, conflict.rule.name)
+			continue
+		}
+		accepted.push(c)
+		for (let s = 0; s < slots.length; s++) {
+			const slot = slots[s]
+			let hit = false
+			for (let t = 0; t < c.rule.normTargets.length; t++) {
+				if (c.rule.normTargets[t] == slot.target) {
+					hit = true
+					break
+				}
+			}
+			if (!hit) {
+				continue
+			}
+			// 同一槽位只可能有一条生效（冲突的已被上面跳过），所以直接覆盖即可
+			applyBoostToList(slot.list, c.rule, c.boostEndTs, ts, nowTs)
+			slot.info = makeBoostInfo(c.rule, c.boostEndTs, nowTs)
+		}
+	}
+	// 未配置的 boosts 字段：跳过并提示，用户补充到 json 后即可自动参与计算
+	const ids = UTSJSONObject.keys(boosts as UTSJSONObject)
+	for (let i = 0; i < ids.length; i++) {
+		const id = ids[i]
+		if (set.ruleById.has(id) || set.isQuiet(id)) {
+			continue
+		}
+		let warned = false
+		for (let j = 0; j < set.warned.length; j++) {
+			if (set.warned[j] == id) {
+				warned = true
+				break
+			}
+		}
+		if (warned) {
+			continue
+		}
+		set.warned.push(id)
+		console.log(`遇到未配置的增益字段 ${id}，已跳过；如需计算请在 ${set.configName} 中补充`)
+	}
+}

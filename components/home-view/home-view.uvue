@@ -52,6 +52,13 @@
 						<text class="card-title">正在升级</text>
 					</view>
 				</view>
+				<!-- 建筑工人增益：建筑工人药水 / 建筑工人大餐等，对该分类下所有升级项同时生效，
+				     所以只在分类顶部显示一条，不再给每个升级项各挂一个重复徽标 -->
+				<view class="boost-bar" v-if="item.builderBoost.active">
+					<image class="boost-bar-icon" v-if="item.builderBoost.imgPath != 'none'" :src="item.builderBoost.imgPath"></image>
+					<text class="boost-bar-title">{{ item.builderBoost.title }}</text>
+					<text class="boost-bar-detail">{{ item.builderBoost.detail }}</text>
+				</view>
 				<!-- 正在使用工人升级的项目：一条一行，id 暂用 json 中的建筑/英雄 data id -->
 				<view class="upgrade-list">
 					<view class="upgrade-item" :class="{ done: up.finished }" v-for="(up, upIndex) in item.builder.list" :key="upIndex">
@@ -61,10 +68,6 @@
 							<!-- 帮手徽标：加速 N 次 · 省 X；推算不出时退化为一直指派 / 指派一次 -->
 							<view class="assist-tag" v-if="up.assisted">
 								<text class="assist-tag-text">{{ up.assistTag }}</text>
-							</view>
-							<!-- 魔法物品加速徽标：建筑工人药水 / 建筑工人大餐 / 强力药水等，规则来自 static/magic-boosts.json -->
-							<view class="boost-tag" v-if="up.boosted">
-								<text class="boost-tag-text">{{ up.boostTag }}</text>
 							</view>
 						</view>
 						<view class="upgrade-right">
@@ -83,6 +86,12 @@
 					<!-- 空闲时文字变绿，提示有可用研究位 -->
 					<text class="upgrade-status" :class="{ idle: item.lab.idle > 0, over: item.lab.over }">空闲 {{ item.lab.idle }}/{{ item.lab.total }}</text>
 				</view>
+				<!-- 实验室增益：研究药水 / 研究浓汤等，对该分类下所有升级项同时生效 -->
+				<view class="boost-bar" v-if="item.labBoost.active">
+					<image class="boost-bar-icon" v-if="item.labBoost.imgPath != 'none'" :src="item.labBoost.imgPath"></image>
+					<text class="boost-bar-title">{{ item.labBoost.title }}</text>
+					<text class="boost-bar-detail">{{ item.labBoost.detail }}</text>
+				</view>
 				<view class="upgrade-list">
 					<view class="upgrade-item" :class="{ done: up.finished }" v-for="(up, upIndex) in item.lab.list" :key="upIndex">
 						<view class="upgrade-left">
@@ -91,10 +100,6 @@
 							<!-- 实验室助手的加速徽标 -->
 							<view class="assist-tag" v-if="up.assisted">
 								<text class="assist-tag-text">{{ up.assistTag }}</text>
-							</view>
-							<!-- 魔法物品加速徽标：研究药水 / 研究浓汤等，规则来自 static/magic-boosts.json -->
-							<view class="boost-tag" v-if="up.boosted">
-								<text class="boost-tag-text">{{ up.boostTag }}</text>
 							</view>
 						</view>
 						<view class="upgrade-right">
@@ -113,15 +118,17 @@
 					<!-- 空闲时文字变绿，提示有可用升级位 -->
 					<text class="upgrade-status" :class="{ idle: item.pet.idle > 0, over: item.pet.over }">空闲 {{ item.pet.idle }}/{{ item.pet.total }}</text>
 				</view>
+				<!-- 宠物屋增益：战宠药水 / 研究浓汤（同时加速宠物小屋）等，对该分类下所有升级项同时生效 -->
+				<view class="boost-bar" v-if="item.petBoost.active">
+					<image class="boost-bar-icon" v-if="item.petBoost.imgPath != 'none'" :src="item.petBoost.imgPath"></image>
+					<text class="boost-bar-title">{{ item.petBoost.title }}</text>
+					<text class="boost-bar-detail">{{ item.petBoost.detail }}</text>
+				</view>
 				<view class="upgrade-list">
 					<view class="upgrade-item" :class="{ done: up.finished }" v-for="(up, upIndex) in item.pet.list" :key="upIndex">
 						<view class="upgrade-left">
 							<text class="upgrade-name">{{ up.name }}</text>
 							<text class="upgrade-level">{{ up.levelText }}</text>
-							<!-- 魔法物品加速徽标：研究浓汤会同时加速宠物小屋 -->
-							<view class="boost-tag" v-if="up.boosted">
-								<text class="boost-tag-text">{{ up.boostTag }}</text>
-							</view>
 						</view>
 						<view class="upgrade-right">
 							<text class="upgrade-time">{{ up.upgradeTime }}</text>
@@ -155,13 +162,115 @@
 					<text class="upgrade-empty" v-if="item.helpers.length == 0">暂无帮手</text>
 				</view>
 				<!-- 世界分界线（下）：夜世界内容从这里往下渲染，与上方主世界内容上下排布，不做切换
-				     夜世界解析还没做，先用占位提示；接入后把这里换成夜世界自己的区块即可 -->
+				     数据来自 item.night（NightHome）：建筑工人 / 星空实验室 / 时光钟楼，
+				     结构与主世界一一对应，因此复用同一套样式，只用 .night-* 覆盖配色（靛紫 → 青蓝） -->
 				<view class="world-bar world-bar-split">
 					<view class="world-pip world-pip-night"></view>
 					<text class="world-tag world-tag-night">夜世界</text>
 					<view class="world-line world-line-night"></view>
 				</view>
-				<text class="upgrade-empty">夜世界数据暂未接入</text>
+				<!-- 夜世界没有数据时给出提示；有数据则渲染完整区块 -->
+				<text class="upgrade-empty" v-if="!item.night.hasData">夜世界数据暂未接入</text>
+				<view class="night-body" v-else>
+					<!-- 建筑大师大本营等级：与主世界的本数徽标同一位置、同一结构 -->
+					<view class="card-row">
+						<view class="card-id-row">
+							<text class="card-id">建筑大师基地</text>
+							<view class="card-th card-th-night" v-if="item.night.builderHallLevel > 0">
+								<text class="card-th-text card-th-text-night">{{ item.night.builderHallLevel }}级</text>
+							</view>
+						</view>
+					</view>
+					<!-- 夜世界建筑工人：建筑 / 英雄 / 陷阱都占工人，口径由 NightBuilderInfo 统一给出 -->
+					<view class="card-builders">
+						<image class="card-builders-icon" src="/static/lconic/夜世界建筑工人.jpg"></image>
+						<text class="card-builders-num night-num" :class="{ over: item.night.builder.over }">{{ item.night.builder.busy }}/{{ item.night.builder.total }}</text>
+						<text class="card-builders-label" :class="{ idle: item.night.builder.idle > 0 }">建筑工人 · 空闲 {{ item.night.builder.idle }}</text>
+					</view>
+					<!-- 时光钟楼：夜世界唯一的加速来源，加速中时对下面所有升级项同时生效 -->
+					<view class="card-header">
+						<view class="card-header-left">
+							<image class="upgrade-icon" src="/static/lconic/时光钟楼药水.webp"></image>
+							<text class="card-title">时光钟楼</text>
+						</view>
+						<!-- 可启动时文字变绿，与主世界「有空闲名额」的提示方式一致 -->
+						<text class="upgrade-status" :class="{ idle: item.night.clock.ready }">{{ item.night.clock.stateText }}</text>
+					</view>
+					<view class="upgrade-list">
+						<view class="upgrade-item night-item">
+							<view class="upgrade-left">
+								<text class="upgrade-name">钟楼 {{ item.night.clock.levelText }}</text>
+								<!-- 未建造时没有加速时长可写，改为提示解锁条件，避免出现「免费加速  · 可省 」的空文案 -->
+								<text class="upgrade-level" v-if="item.night.clock.unlocked">免费加速 {{ item.night.clock.boostText }} · 可省 {{ item.night.clock.savedText }}</text>
+								<text class="upgrade-level" v-else>建筑大师大本营 4 级解锁</text>
+							</view>
+							<view class="upgrade-right">
+								<!-- 加速中显示本轮剩余，冷却中显示冷却结束时间，都没有时留一个占位符 -->
+								<text class="upgrade-time night-time" v-if="item.night.clock.boosting">剩 {{ item.night.clock.boostRemainText }}</text>
+								<text class="upgrade-finish" v-if="item.night.clock.cooling">{{ item.night.clock.cooldownText }} 可用</text>
+								<text class="upgrade-finish" v-if="!item.night.clock.boosting && !item.night.clock.cooling">—</text>
+							</view>
+						</view>
+					</view>
+					<!-- 正在升级：建筑 + 英雄 + 陷阱，全部占建筑工人 -->
+					<view class="card-header">
+						<view class="card-header-left">
+							<image class="upgrade-icon" src="/static/lconic/升级图标.png"></image>
+							<text class="card-title">正在升级</text>
+						</view>
+					</view>
+					<!-- 分类增益条：夜世界「增益物品」分类目前为空，结构先留着，有药水时自动显示 -->
+					<view class="boost-bar boost-bar-night" v-if="item.night.builderBoost.active">
+						<image class="boost-bar-icon" v-if="item.night.builderBoost.imgPath != 'none'" :src="item.night.builderBoost.imgPath"></image>
+						<text class="boost-bar-title boost-bar-title-night">{{ item.night.builderBoost.title }}</text>
+						<text class="boost-bar-detail boost-bar-detail-night">{{ item.night.builderBoost.detail }}</text>
+					</view>
+					<!-- 时光钟楼加速条：与药水同构，页面上与分类增益条并排显示 -->
+					<view class="boost-bar boost-bar-night" v-if="item.night.clockBar.active">
+						<image class="boost-bar-icon" v-if="item.night.clockBar.imgPath != 'none'" :src="item.night.clockBar.imgPath"></image>
+						<text class="boost-bar-title boost-bar-title-night">{{ item.night.clockBar.title }}</text>
+						<text class="boost-bar-detail boost-bar-detail-night">{{ item.night.clockBar.detail }}</text>
+					</view>
+					<view class="upgrade-list">
+						<view class="upgrade-item night-item" :class="{ done: up.finished }" v-for="(up, upIndex) in item.night.builder.list" :key="upIndex">
+							<view class="upgrade-left">
+								<text class="upgrade-name">{{ up.name }}</text>
+								<text class="upgrade-level">{{ up.levelText }}</text>
+							</view>
+							<view class="upgrade-right">
+								<text class="upgrade-time night-time">{{ up.upgradeTime }}</text>
+								<text class="upgrade-finish" :class="{ 'finish-soon': up.finishSoon }" v-if="!up.finished">{{ up.finishTime }} 完成</text>
+							</view>
+						</view>
+						<text class="upgrade-empty" v-if="item.night.builder.list.length == 0">暂无升级</text>
+					</view>
+					<!-- 星空实验室：只研究部队，固定 1 个研究位，不占建筑工人 -->
+					<view class="card-header">
+						<view class="card-header-left">
+							<image class="upgrade-icon" src="/static/lconic/夜世界实验室.jpg"></image>
+							<text class="card-title">实验室升级</text>
+						</view>
+						<text class="upgrade-status" :class="{ idle: item.night.lab.idle > 0, over: item.night.lab.over }">空闲 {{ item.night.lab.idle }}/{{ item.night.lab.total }}</text>
+					</view>
+					<view class="boost-bar boost-bar-night" v-if="item.night.labBoost.active">
+						<image class="boost-bar-icon" v-if="item.night.labBoost.imgPath != 'none'" :src="item.night.labBoost.imgPath"></image>
+						<text class="boost-bar-title boost-bar-title-night">{{ item.night.labBoost.title }}</text>
+						<text class="boost-bar-detail boost-bar-detail-night">{{ item.night.labBoost.detail }}</text>
+					</view>
+					<view class="upgrade-list">
+						<view class="upgrade-item night-item" :class="{ done: up.finished }" v-for="(up, upIndex) in item.night.lab.list" :key="upIndex">
+							<view class="upgrade-left">
+								<text class="upgrade-name">{{ up.name }}</text>
+								<text class="upgrade-level">{{ up.levelText }}</text>
+							</view>
+							<view class="upgrade-right">
+								<text class="upgrade-time night-time">{{ up.upgradeTime }}</text>
+								<text class="upgrade-finish" :class="{ 'finish-soon': up.finishSoon }" v-if="!up.finished">{{ up.finishTime }} 完成</text>
+							</view>
+						</view>
+						<text class="upgrade-empty" v-if="item.night.lab.list.length == 0">暂无升级</text>
+					</view>
+				</view>
 			</view>
 		</page-container>
 
@@ -768,21 +877,40 @@
 		color: #B45309;
 	}
 
-	.boost-tag {
-		/* 魔法物品徽标：与帮手徽标同款胶囊，用蓝紫色区分「药水 / 零食正在加速」 */
-		margin-top: 4px;
-		padding-left: 6px;
-		padding-right: 6px;
-		padding-top: 1px;
-		padding-bottom: 1px;
-		border-radius: 6px;
-		background-color: rgba(79, 70, 229, 0.12);
-		align-self: flex-start;
+	.boost-bar {
+		/* 分类增益条：紧贴分类标题下方，说明「这个分类下所有升级项都在被加速」
+		   一件药水对整个分类同时生效，所以只在分类顶部显示一条 */
+		flex-direction: row;
+		align-items: center;
+		margin-top: 6px;
+		padding-left: 8px;
+		padding-right: 8px;
+		padding-top: 5px;
+		padding-bottom: 5px;
+		border-radius: 8px;
+		background-color: rgba(79, 70, 229, 0.10);
 	}
 
-	.boost-tag-text {
-		font-size: 10px;
+	.boost-bar-icon {
+		/* 物品图标：与文字同高，右侧留 6px 与名称拉开 */
+		width: 16px;
+		height: 16px;
+		border-radius: 4px;
+		margin-right: 6px;
+	}
+
+	.boost-bar-title {
+		/* 物品名 + 倍率，如「建筑工人大餐 2倍」 */
+		font-size: 12px;
 		color: #4338CA;
+		font-weight: 500;
+	}
+
+	.boost-bar-detail {
+		/* 剩余时长 / 已结束，与名称同行靠右 */
+		font-size: 11px;
+		color: #6366F1;
+		margin-left: 8px;
 	}
 
 	.helper-item {
@@ -858,6 +986,49 @@
 		/* 今天 / 明天完成：改用橙色加粗，把马上就好的项目从一堆灰字里挑出来 */
 		font-weight: 600;
 		color: #EA580C;
+	}
+
+	/* ---- 夜世界配色：只覆盖颜色，不改结构与间距，靠青蓝色系与主世界的靛紫区分 ---- */
+	.night-body {
+		/* 夜世界整块内容的容器：纵向排列，与主世界区块一致 */
+		flex-direction: column;
+	}
+
+	.night-num {
+		/* 夜世界工人占用数：青蓝色，与上方主世界靛紫数字形成对照 */
+		color: #0891B2;
+	}
+
+	.card-th-night {
+		/* 建筑大师大本营等级徽标：淡青蓝底 */
+		background-color: rgba(8, 145, 178, 0.1);
+	}
+
+	.card-th-text-night {
+		color: #0E7490;
+	}
+
+	.night-item {
+		/* 夜世界升级条目：极淡的青蓝底，替代主世界的靛紫底 */
+		background-color: rgba(8, 145, 178, 0.05);
+	}
+
+	.night-time {
+		/* 夜世界倒计时：青蓝强调色，与被时光钟楼加速后的时间对应 */
+		color: #0891B2;
+	}
+
+	.boost-bar-night {
+		/* 夜世界分类增益条：淡青蓝底 */
+		background-color: rgba(8, 145, 178, 0.10);
+	}
+
+	.boost-bar-title-night {
+		color: #0E7490;
+	}
+
+	.boost-bar-detail-night {
+		color: #0891B2;
 	}
 
 	.idle {

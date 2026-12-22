@@ -1,0 +1,96 @@
+// 升级项目名称表引擎：主世界与夜世界共用
+// 玩家 json 里升级项只有数字 data id，页面直接显示 id 分不清是什么，这张表维护 id → 中文名
+// 不 import 任何世界的配置：调用方传入配置对象与「要解析哪几个分类」，
+// 两个世界各建一个 UpgradeCatalog 实例，id 空间互相隔离，不会出现撞 id 互相覆盖
+
+// 单条升级项信息
+export class UpgradeMeta {
+	id : string       // 升级项 data id，统一用字符串保存（兼容 json 中写成数字或字符串两种形式）
+	name : string     // 中文名，页面直接显示
+	imgPath : string  // 图标路径，暂时统一为 none，预留后续使用
+	category : string // 所属分类，如「建筑工人升级」
+
+	constructor(id : string, name : string, imgPath : string, category : string) {
+		this.id = id
+		this.name = name
+		this.imgPath = imgPath
+		this.category = category
+	}
+}
+
+// 一个世界的名称表
+export class UpgradeCatalog {
+	configName : string                 // 配置文件路径，只用于提示文案
+	categories : string[]               // 要解析的分类名（如建筑工人升级 / 实验室升级 / 宠物升级）
+	upgradeById : Map<string, UpgradeMeta> // id → 升级项信息，解析一次后只读
+
+	constructor(configName : string, categories : string[]) {
+		this.configName = configName
+		this.categories = categories
+		this.upgradeById = new Map<string, UpgradeMeta>()
+	}
+
+	// 解析单条升级项：数组里每一项就是一条，id 是查找键，name 是显示名
+	// id 必须存在；name 缺省时用 id 本身；img_path 缺省时用 none
+	parseItem(category : string, rawItem : any) {
+		if (rawItem == null) {
+			console.log(`升级项目「${category}」配置中有空条目，已跳过`)
+			return
+		}
+		const idVal = rawItem['id']
+		if (idVal == null) {
+			console.log(`升级项目「${category}」配置中有条目缺少 id，已跳过`)
+			return
+		}
+		// json 里 id 可能写成数字 1000001，也可能写成字符串 "1000001"，统一转成字符串做键
+		const idText = `${idVal}`
+		const nameRaw = rawItem['name'] as string | null
+		const name = nameRaw != null && nameRaw.length > 0 ? nameRaw : idText
+		const imgRaw = rawItem['img_path'] as string | null
+		const imgPath = imgRaw != null && imgRaw.length > 0 ? imgRaw : 'none'
+		if (this.upgradeById.has(idText)) {
+			console.log(`升级项目「${name}」的 id ${idText} 与已有项目重复，已跳过`)
+			return
+		}
+		this.upgradeById.set(idText, new UpgradeMeta(idText, name, imgPath, category))
+	}
+
+	// 解析整份配置：遍历所有「升级项目名称表」分类，把它们合并到同一张表
+	// 分类名来自调用方传入的 categories，新增一类归属时只改那个数组即可
+	parse(raw : any) {
+		if (raw == null) {
+			return
+		}
+		for (let i = 0; i < this.categories.length; i++) {
+			const category = this.categories[i]
+			const list = raw[category] as any[] | null
+			if (list == null) {
+				continue
+			}
+			for (let j = 0; j < list.length; j++) {
+				this.parseItem(category, list[j])
+			}
+		}
+	}
+
+	// 按 data id 取升级项信息：查不到返回 null
+	// 入参统一用字符串：调用方传 `${b.data}`，与 UpgradeItem.id 保持完全一致，
+	// 避免 json 中 data 写成数字或字符串时出现类型转换问题
+	getMeta(dataId : string) : UpgradeMeta | null {
+		const meta = this.upgradeById.get(dataId)
+		return meta != null ? meta : null
+	}
+
+	// 按 data id 取显示名称：表里查到就用中文名，查不到就把 id 本身作为名称返回
+	getName(dataId : string) : string {
+		const meta = this.upgradeById.get(dataId)
+		return meta != null ? meta.name : dataId
+	}
+}
+
+// 工厂：解析一份配置并返回实例
+export function createUpgradeCatalog(raw : any, categories : string[], configName : string) : UpgradeCatalog {
+	const catalog = new UpgradeCatalog(configName, categories)
+	catalog.parse(raw)
+	return catalog
+}

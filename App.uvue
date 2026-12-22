@@ -1,4 +1,6 @@
 <script setup>
+	import { flushMissed } from '@/utils/notify.uts'
+
 	// #ifdef APP-ANDROID || APP-HARMONY
 	let firstBackTime = 0
 	// #endif
@@ -9,6 +11,9 @@
 
 	onAppShow(() => {
 		console.log('App Show')
+		// 回到前台先补弹：vivo 等 ROM 会冻结后台应用，把到点的闹钟广播扣在队列里，
+		// 用户在这段时间里收不到通知，这里把已过期的提醒立即补上，保证提醒不丢
+		flushMissed()
 	})
 
 	onAppHide(() => {
