@@ -3,7 +3,8 @@
 // 1. 把首页升级数据（建筑工人 / 实验室 / 宠物屋）翻译成系统闹钟，交给 coc-notify 插件登记
 // 2. 维护「通知开关」「提前提醒」两个设置项，持久化到本地存储
 // 3. 数据每分钟重建一次后自动重排闹钟，升级完成 / 玩家被删除时自动取消对应闹钟
-// 用法：import { syncAlarms, notifyEnabled } from '@/utils/notify.uts'
+// 4. 管理用户手动添加的自定义提醒，与升级提醒共用同一份期望清单和同一套编排
+// 用法：import { syncAlarms, notifyEnabled, addCustomAlarm } from '@/utils/notify.uts'
 
 import { ref } from 'vue'
 import { homeList, onHomeDateRebuilt } from '@/components/home-view/homedate.uts'
@@ -31,8 +32,10 @@ import {
 
 const KEY_ENABLED : string = 'coc_notify_enabled'
 const KEY_ADVANCE : string = 'coc_notify_advance'
-// 设置页「测试提醒」的 key 前缀：这类临时提醒不参与数据对齐，避免被同步逻辑误撤销
-const TEST_PREFIX : string = 'test|'
+// 自定义提醒的持久化键：所有自定义项存在一个字符串里，条与条之间换行分隔，字段之间用 | 分隔
+const KEY_CUSTOM : string = 'coc_notify_custom'
+// 自定义提醒的 key 前缀：这类条目由用户手动创建，但同样进期望清单，与升级提醒共用同一条编排链路
+const CUSTOM_PREFIX : string = 'custom|'
 
 // 通知总开关：默认开启
 export const notifyEnabled = ref(true)
@@ -42,6 +45,8 @@ export const advanceMinutes = ref(0)
 export const alarmMode = ref<AlarmMode>('exact')
 // 权限状态刷新信号：每次重排递增，设置页监听它重新读取系统权限状态
 export const permRevision = ref(0)
+// 自定义提醒：用户手动添加的提醒项，和升级提醒一样会被翻译进期望清单，走同一个 syncAlarms
+export const customAlarms = ref<NotifyPendingItem[]>([])
 
 // 读取本地设置，没有记录时保持默认值（开启 + 准时）
 function readSetting(key : string) : string {
@@ -64,6 +69,177 @@ function writeSetting(key : string, value : string) {
   }
 }
 
+// 用户输入里不能出现换行和竖线：存储用换行分条、竖线分字段，混进来会解析错位
+function sanitizeText(s : string) : string {
+  return s.split('\n').join(' ').split('\r').join(' ').split('|').join(' ')
+}
+
+// 只认纯数字：自定义时间要靠它把 "18" / "12" 这类片段转成数字，
+// 不用 parseInt 是为了避免非法输入返回 NaN 后再参与运算
+function isDigits(s : string) : boolean {
+  if (s.length == 0) {
+    return false
+  }
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i) ?? 0
+    if (c < 48 || c > 57) {
+      return false
+    }
+  }
+  return true
+}
+
+function digitsToNumber(s : string) : number {
+  let n = 0
+  for (let i = 0; i < s.length; i++) {
+    n = n * 10 + ((s.charCodeAt(i) ?? 48) - 48)
+  }
+  return n
+}
+
+// 解析用户输入的自定义时刻，返回绝对毫秒；格式非法返回 -1
+// 支持三种写法：
+//   18:30            → 只给时刻，今天已过就顺延到明天
+//   12-25 18:30      → 当年 12 月 25 日
+//   2026-12-25 18:30 → 指定年月日
+// 分隔符同时容忍全角冒号、斜杠，以及多敲的空格
+export function parseCustomTrigger(text : string, nowMs : number) : number {
+  let s = text.trim()
+  if (s.length == 0) {
+    return -1
+  }
+  s = s.split('：').join(':').split('／').join('/').split('　').join(' ')
+  const rawParts = s.split(' ')
+  // 过滤连续空格产生的空片段，正常输入最多两段（日期 + 时刻）
+  const parts : string[] = []
+  for (let i = 0; i < rawParts.length; i++) {
+    if (rawParts[i].length > 0) {
+      parts.push(rawParts[i])
+    }
+  }
+  if (parts.length == 0 || parts.length > 2) {
+    return -1
+  }
+  const timePart = parts[parts.length - 1]
+  const hhmm = timePart.split(':')
+  if (hhmm.length != 2) {
+    return -1
+  }
+  if (!isDigits(hhmm[0]) || !isDigits(hhmm[1])) {
+    return -1
+  }
+  const hh = digitsToNumber(hhmm[0])
+  const mi = digitsToNumber(hhmm[1])
+  if (hh > 23 || mi > 59) {
+    return -1
+  }
+
+  const now = new Date(nowMs)
+  let year = now.getFullYear()
+  let month = now.getMonth()
+  let day = now.getDate()
+  let hasDate = false
+
+  if (parts.length == 2) {
+    const datePart = parts[0]
+    const dparts = datePart.split(datePart.indexOf('/') >= 0 ? '/' : '-')
+    if (dparts.length == 2) {
+      // 只给月日时按当年算
+      if (!isDigits(dparts[0]) || !isDigits(dparts[1])) {
+        return -1
+      }
+      month = digitsToNumber(dparts[0]) - 1
+      day = digitsToNumber(dparts[1])
+    } else if (dparts.length == 3) {
+      if (!isDigits(dparts[0]) || !isDigits(dparts[1]) || !isDigits(dparts[2])) {
+        return -1
+      }
+      year = digitsToNumber(dparts[0])
+      month = digitsToNumber(dparts[1]) - 1
+      day = digitsToNumber(dparts[2])
+    } else {
+      return -1
+    }
+    if (month < 0 || month > 11 || day < 1 || day > 31) {
+      return -1
+    }
+    hasDate = true
+  }
+
+  const build = (y : number, m : number, d : number) : number => {
+    const dt = new Date(y, m, d)
+    dt.setHours(hh)
+    dt.setMinutes(mi)
+    dt.setSeconds(0)
+    dt.setMilliseconds(0)
+    return dt.getTime()
+  }
+
+  let at = build(year, month, day)
+  // 只给了时刻时，今天这个点已经过了（或就在眼前）就顺延到明天
+  if (!hasDate && at <= nowMs + 2000) {
+    at = build(year, month, day + 1)
+  }
+  // 校验日期真实存在：2-30 这类越界日期会被 Date 自动进位，这里退回非法
+  if (hasDate) {
+    const check = new Date(at)
+    if (check.getMonth() != month || check.getDate() != day) {
+      return -1
+    }
+  }
+  return at
+}
+
+// 落盘自定义提醒：key 里本身就含竖线，所以解析时从右往左取，最后三段固定是时间 / 标题 / 正文
+function writeCustomAlarms() {
+  const items = customAlarms.value
+  const records : string[] = []
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i]
+    records.push(`${it.key}|${it.triggerAtMs}|${it.title}|${it.content}`)
+  }
+  writeSetting(KEY_CUSTOM, records.join('\n'))
+}
+
+// 冷启动恢复自定义提醒：已到点的直接丢掉，不再补登记
+function readCustomAlarms() {
+  const raw = readSetting(KEY_CUSTOM)
+  if (raw.length == 0) {
+    return
+  }
+  const nowMs = Date.now()
+  const records = raw.split('\n')
+  const items : NotifyPendingItem[] = []
+  for (let i = 0; i < records.length; i++) {
+    const parts = records[i].split('|')
+    // key 至少一段 + 时间 + 标题 + 正文，少于 5 段说明这条记录已损坏
+    if (parts.length < 5) {
+      continue
+    }
+    const last = parts.length - 1
+    const at = parseInt(parts[last - 2])
+    if (!(at > nowMs)) {
+      continue
+    }
+    const keyParts : string[] = []
+    for (let j = 0; j <= last - 3; j++) {
+      keyParts.push(parts[j])
+    }
+    const key = keyParts.join('|')
+    if (key.length == 0) {
+      continue
+    }
+    const item : NotifyPendingItem = {
+      key: key,
+      triggerAtMs: at,
+      title: parts[last - 1],
+      content: parts[last]
+    }
+    items.push(item)
+  }
+  customAlarms.value = items
+}
+
 function initSettings() {
   const e = readSetting(KEY_ENABLED)
   notifyEnabled.value = e.length == 0 ? true : e == '1'
@@ -73,6 +249,7 @@ function initSettings() {
   }
   // 闹钟方式直接读插件内的持久化值：插件在冷启动 / 开机广播时读的也是同一份，避免两份存储不一致
   alarmMode.value = getAlarmMode()
+  readCustomAlarms()
 }
 
 // 单条升级的提醒时间：完成时间往前推 advance 分钟
@@ -118,6 +295,29 @@ function appendDesired(list : NotifyPendingItem[], playerTag : string, playerNam
   }
 }
 
+// 自定义提醒并入期望清单：过期的不再进清单，顺手清掉本地记录
+function appendCustomDesired(list : NotifyPendingItem[], nowMs : number) {
+  const items = customAlarms.value
+  if (items.length == 0) {
+    return
+  }
+  const kept : NotifyPendingItem[] = []
+  let expired = false
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i]
+    if (it.triggerAtMs <= nowMs) {
+      expired = true
+      continue
+    }
+    kept.push(it)
+    list.push(it)
+  }
+  if (expired) {
+    customAlarms.value = kept
+    writeCustomAlarms()
+  }
+}
+
 // 把当前所有玩家的升级数据翻译成期望的提醒清单
 function buildDesired(nowMs : number) : NotifyPendingItem[] {
   const list : NotifyPendingItem[] = []
@@ -129,6 +329,8 @@ function buildDesired(nowMs : number) : NotifyPendingItem[] {
     appendDesired(list, p.id, p.name, '实验室', p.lab.list, nowMs)
     appendDesired(list, p.id, p.name, '宠物屋', p.pet.list, nowMs)
   }
+  // 自定义提醒与升级提醒放在同一份清单里，后续比对 / 登记逻辑完全一致
+  appendCustomDesired(list, nowMs)
   return list
 }
 
@@ -172,10 +374,6 @@ export function syncAlarms() {
   const desired = buildDesired(nowMs)
   const pending = getPendingNotifies()
   for (let i = 0; i < pending.length; i++) {
-    // 测试提醒是临时条目，不在升级数据里，跳过不撤销
-    if (pending[i].key.startsWith(TEST_PREFIX)) {
-      continue
-    }
     if (!containsKey(desired, pending[i].key)) {
       cancelNotify(pending[i].key)
     }
@@ -226,6 +424,64 @@ export function setNotifyAlarmMode(mode : AlarmMode) {
     rearmAll()
     syncAlarms()
   }
+}
+
+// 按 key 找一条自定义提醒：新增时用来避免 key 重复，找不到返回 null
+function findCustomAlarm(key : string) : NotifyPendingItem | null {
+  const items = customAlarms.value
+  for (let i = 0; i < items.length; i++) {
+    if (items[i].key == key) {
+      return items[i]
+    }
+  }
+  return null
+}
+
+// 新建一条自定义提醒：不做特殊处理，直接塞进自定义清单后立刻同步，
+// 走的是和升级提醒完全相同的 buildDesired → syncAlarms → scheduleNotify 链路，
+// 所以升级提醒的编排一旦出问题，用这里建一条自定义提醒就能复现和验证
+// 返回 true 表示用的是精确闹钟；false 表示没有精确闹钟权限，退到后台可能延迟很久
+export function addCustomAlarm(delayMs : number, title : string, content : string) : boolean {
+  const nowMs = Date.now()
+  const t = sanitizeText(title)
+  const c = sanitizeText(content)
+  // key 按毫秒生成，同一毫秒内连续添加会撞 key，这里自增到不重复为止
+  let stamp = nowMs
+  while (findCustomAlarm(`${CUSTOM_PREFIX}${stamp}`) != null) {
+    stamp++
+  }
+  const item : NotifyPendingItem = {
+    key: `${CUSTOM_PREFIX}${stamp}`,
+    triggerAtMs: nowMs + delayMs,
+    title: t.length > 0 ? t : '自定义提醒',
+    content: c.length > 0 ? c : '时间到了，点我回到应用'
+  }
+  customAlarms.value.push(item)
+  writeCustomAlarms()
+  syncAlarms()
+  return canScheduleExactAlarms()
+}
+
+// 撤销一条自定义提醒：先清本地记录，再撤系统闹钟（顺序反了的话，下次同步会把它当成缺失项补登记回来）
+export function removeCustomAlarm(key : string) {
+  const items = customAlarms.value
+  const kept : NotifyPendingItem[] = []
+  for (let i = 0; i < items.length; i++) {
+    if (items[i].key != key) {
+      kept.push(items[i])
+    }
+  }
+  if (kept.length == items.length) {
+    return
+  }
+  customAlarms.value = kept
+  writeCustomAlarms()
+  cancelNotify(key)
+}
+
+// 通知页靠它区分「升级提醒」和「自定义提醒」，自定义的可以手动取消
+export function isCustomAlarmKey(key : string) : boolean {
+  return key.startsWith(CUSTOM_PREFIX)
 }
 
 // 权限状态（设置页展示用）

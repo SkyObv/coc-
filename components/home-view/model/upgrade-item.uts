@@ -36,7 +36,7 @@ export class UpgradeItem {
 	boostMultiplier : number    // 加速倍数（总速，4 表示 1 小时推进 4 小时）
 	boostEndTs : number         // 魔法物品增益的结束时间（0 表示没有生效）
 	boostFinishTs : number      // 魔法物品加速后的完成时间（0 表示未生效 / 算不出）
-	boostTag : string           // 页面徽标文字：研究浓汤 4倍速
+	boostTag : string           // 页面徽标文字：研究浓汤 4倍 · 剩 59分
 	effectiveFinishTs : number  // 最终生效的完成时间：三种来源里取最早的
 
 	constructor(id : string, finishTs : number, fromLevel : number, toLevel : number, nowTs : number, category : string = '', name : string = '') {
@@ -76,6 +76,7 @@ export class UpgradeItem {
 	refresh(nowTs : number) {
 		this.finished = this.finishTs - nowTs <= 0
 		this.refreshAssist(nowTs)
+		this.refreshBoost(nowTs)
 		const base = pickFinishTs(this.assistFinishTs, this.boostFinishTs, this.finishTs)
 		this.effectiveFinishTs = base
 		const remain = base - nowTs
@@ -84,6 +85,26 @@ export class UpgradeItem {
 		const label = formatFinishTime(base, nowTs)
 		this.finishTime = label.text
 		this.finishSoon = label.soon
+	}
+
+	// 魔法物品徽标：把「还剩多久」现算进文案，每分钟重建时自动递减
+	// 剩余时长必须以 boostEndTs 为基准现算，不能在 applyMagicBoost 里写死，
+	// 否则同一份数据放着不动时徽标上的剩余时间不会变化
+	refreshBoost(nowTs : number) {
+		if (!this.boosted) {
+			this.boostTag = ''
+			return
+		}
+		// 物品名里已经带倍率的（如「建筑工人大餐（24 倍）」）就不再重复写倍率，避免徽标过长
+		const multText = this.boostName.indexOf('倍') >= 0 ? '' : ` ${this.boostMultiplier}倍`
+		const remain = this.boostEndTs - nowTs
+		// 增益已结束：boostFinishTs 保留（它是导入那一刻算出的最终完成时间，
+		// 已经包含增益结束后按 1 倍速继续推进的部分，仍然有效），只把徽标改成已结束
+		if (remain <= 0) {
+			this.boostTag = `${this.boostName}${multText} · 已结束`
+			return
+		}
+		this.boostTag = `${this.boostName}${multText} · 剩 ${formatDuration(remain)}`
 	}
 
 	// 帮手加速推算：升级本身由建筑工人 / 实验室按 1x 持续推进，帮手只在协助段内额外加速
@@ -252,8 +273,7 @@ export class UpgradeItem {
 		this.boostMultiplier = multiplier
 		this.boostEndTs = boostEndTs
 		this.boostFinishTs = finish
-		this.boostTag = `${name} ${multiplier}倍速`
-		// 字段填好后重算一次，让加速后的完成时间立刻生效
+		// 字段填好后重算一次：完成时间与徽标（含剩余时长）都由 refresh 统一生成
 		this.refresh(nowTs)
 	}
 }

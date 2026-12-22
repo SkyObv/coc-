@@ -3,6 +3,7 @@
 
 import { ref } from 'vue'
 import { getPendingNotifies, NotifyPendingItem } from '@/uni_modules/coc-notify'
+import { isCustomAlarmKey } from '@/utils/notify.uts'
 
 // 列表里的一行
 export class NoticeItem {
@@ -12,6 +13,7 @@ export class NoticeItem {
 	triggerAtMs : number // 绝对提醒时间（毫秒）
 	timeText : string   // 提醒时间文本（今天 18:20 / 明天 09:00 / 12-25 09:00）
 	remainText : string // 距离提醒的剩余时间文本（2天19小时 / 45分 / 即将提醒）
+	isCustom : boolean  // 是否用户手动添加的自定义提醒（这类可以手动取消）
 
 	constructor(key : string, title : string, content : string, triggerAtMs : number, nowMs : number) {
 		this.key = key
@@ -20,6 +22,7 @@ export class NoticeItem {
 		this.triggerAtMs = triggerAtMs
 		this.timeText = formatWhen(triggerAtMs, nowMs)
 		this.remainText = formatRemain(triggerAtMs - nowMs)
+		this.isCustom = isCustomAlarmKey(key)
 	}
 }
 
@@ -28,7 +31,8 @@ function pad2(n : number) : string {
 }
 
 // 提醒时间：同一天显示「今天」，次日显示「明天」，其余显示「月-日」，后面都带时分
-function formatWhen(ms : number, nowMs : number) : string {
+// 导出是为了让自定义提醒在输入时就按同一套格式预览，避免两处文案不一致
+export function formatWhen(ms : number, nowMs : number) : string {
 	const d = new Date(ms)
 	const now = new Date(nowMs)
 	const hhmm = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`

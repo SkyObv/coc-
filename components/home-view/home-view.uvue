@@ -62,6 +62,10 @@
 							<view class="assist-tag" v-if="up.assisted">
 								<text class="assist-tag-text">{{ up.assistTag }}</text>
 							</view>
+							<!-- 魔法物品加速徽标：建筑工人药水 / 建筑工人大餐 / 强力药水等，规则来自 static/magic-boosts.json -->
+							<view class="boost-tag" v-if="up.boosted">
+								<text class="boost-tag-text">{{ up.boostTag }}</text>
+							</view>
 						</view>
 						<view class="upgrade-right">
 							<text class="upgrade-time">{{ up.upgradeTime }}</text>

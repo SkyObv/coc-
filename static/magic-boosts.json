@@ -1,7 +1,10 @@
 {
   "注释": {
     "总说明": "顶层这几个分类都是主世界（家乡）的配置；以后夜世界单独建表（独立配置或独立解析模块），不复用这里的名称表",
-    "增益物品": "所有加速类物品（药水、零食等）：键名是物品名，id 必须与玩家数据 boosts 里的字段名一致，multiplier 是加速倍数，targets 是加速目标（lab 实验室 / pet 宠物小屋 / builder 建筑工人升级 / hero 英雄升级）",
+    "增益物品": "所有加速类物品（药水、零食等）：键名是物品名，id 必须与玩家数据 boosts 里的字段名一致，multiplier 是加速倍数，targets 是加速目标（lab 实验室 / pet 宠物小屋 / builder 建筑工人升级 / hero 英雄升级），img_path 是图标路径（没有图标写 none）。ids 是可选的字段名别名数组：同一件物品在不同版本里字段名可能不同，命中任意一个即可",
+    "增益叠加规则": "同一加速目标上同时存在多个增益时按官方规则不叠加：后用的那个整体失效，倍率按先用的那个算。例：24 倍研究药水与 4 倍研究浓汤同时生效时，只按先用的那个计算；研究药水只加速实验室，不加速宠物小屋。建筑工人药水（10 倍）/ 建筑工人大餐（2 倍）/ 建筑工人大餐（24 倍）/ 强力建筑工人药水（20 倍）之间同样互斥，只按先用的那个算；战宠药水（24 倍，只加速宠物小屋）与研究浓汤在「宠物小屋」上目标重叠，两者同时生效时同样按先用的那个算，且战宠药水不加速实验室",
+    "同种连开": "同一种物品连续使用只延长生效时长，不提高倍率；数据里同一字段只有一个剩余秒数，代码天然按「延长」处理，无需额外逻辑",
+    "学徒不吃加成": "建筑工人学徒的加速独立于药水 / 大餐计算（代码里是两套推算，最终取更早的完成时间），不会被大餐倍率放大",
     "建筑工人升级": "所有占用建筑工人的升级项目（建筑、英雄等）：数组，每项写 id / name / img_path",
     "实验室升级": "所有在实验室研究的项目（部队、攻城机器、法术）：格式与建筑工人升级一致，暂未填写",
     "宠物升级": "所有在宠物屋升级的项目：格式与建筑工人升级一致，暂未填写",
@@ -11,6 +14,7 @@
     "研究药水": {
       "id": "lab_boost",
       "name": "研究药水",
+      "img_path": "/static/lconic/研究药水.webp",
       "duration": 3600,
       "multiplier": 24,
       "targets": [
@@ -20,11 +24,80 @@
     "研究浓汤": {
       "id": "lab_consumable",
       "name": "研究浓汤",
+      "img_path": "/static/lconic/研究浓汤.webp",
       "duration": 3600,
       "multiplier": 4,
       "targets": [
         "lab",
         "pet"
+      ]
+    },
+    "战宠药水": {
+      "id": "pet_boost",
+      "ids": [
+        "pet_boost",
+        "pet_consumable",
+        "pet_potion",
+        "pet_boost_24"
+      ],
+      "name": "战宠药水",
+      "img_path": "/static/lconic/战宠药水.webp",
+      "duration": 3600,
+      "multiplier": 24,
+      "targets": [
+        "pet"
+      ]
+    },
+    "建筑工人药水": {
+      "id": "builder_boost",
+      "name": "建筑工人药水",
+      "img_path": "/static/lconic/建筑工人药水.webp",
+      "duration": 3600,
+      "multiplier": 10,
+      "targets": [
+        "builder"
+      ]
+    },
+    "建筑工人大餐": {
+      "id": "builder_consumable",
+      "name": "建筑工人大餐",
+      "img_path": "/static/lconic/建筑工人大餐.webp",
+      "duration": 3600,
+      "multiplier": 2,
+      "targets": [
+        "builder"
+      ]
+    },
+    "建筑工人大餐24倍": {
+      "id": "builder_consumable_24",
+      "ids": [
+        "builder_consumable_24",
+        "builder_consumable_24x",
+        "builder_consumable_hammerjam",
+        "hammerjam_builder_consumable"
+      ],
+      "name": "建筑工人大餐（24 倍）",
+      "img_path": "/static/lconic/建筑工人大餐.webp",
+      "duration": 3600,
+      "multiplier": 24,
+      "targets": [
+        "builder"
+      ]
+    },
+    "强力建筑工人药水": {
+      "id": "builder_boost_20",
+      "ids": [
+        "builder_boost_20",
+        "builder_boost_20x",
+        "power_builder_boost",
+        "super_builder_boost"
+      ],
+      "name": "强力建筑工人药水",
+      "img_path": "/static/lconic/建筑工人药水.webp",
+      "duration": 3600,
+      "multiplier": 20,
+      "targets": [
+        "builder"
       ]
     }
   },

@@ -4,6 +4,30 @@
 		<!-- 顶部占位：与顶部导航栏拉开距离，避免卡片紧贴导航栏 -->
 		<view class="tab-high"></view>
 
+		<!-- 自定义提醒：走的是和升级提醒完全相同的编排链路（进期望清单 → syncAlarms → 系统闹钟），
+		     既能快速验证通知链路是否正常，也能当普通闹钟用 -->
+		<page-container>
+			<view class="custom-head">
+				<text class="custom-title">自定义提醒</text>
+				<text class="custom-desc">和升级提醒走同一套闹钟编排，可用来验证通知是否能准时弹出</text>
+			</view>
+			<view class="chips">
+				<view class="chip" :class="{ 'chip-active': customDelay == option.value, 'chip-off': !notifyEnabled }"
+					v-for="(option, index) in delayOptions" :key="index" @click="onPickDelay(option.value)">
+					<text class="chip-text" :class="{ 'chip-text-active': customDelay == option.value }">{{ option.label }}</text>
+				</view>
+			</view>
+			<!-- 自定义时间：选「自定义」才出现，直接输入具体时刻，下面实时预览最终提醒时间 -->
+			<input v-if="customDelay == CUSTOM_DELAY" class="custom-input" :value="customTimeText"
+				@input="onCustomTimeInput" placeholder="输入时间，如 18:30 或 12-25 18:30" />
+			<text v-if="customDelay == CUSTOM_DELAY" class="custom-hint" :class="{ 'custom-hint-bad': customHintBad }">{{ customHint }}</text>
+			<input class="custom-input" :value="customTitle" @input="onTitleInput" placeholder="标题，留空则用「自定义提醒」" />
+			<input class="custom-input" :value="customContent" @input="onContentInput" placeholder="正文，留空则用默认文案" />
+			<view class="custom-btn" :class="{ 'custom-btn-off': !notifyEnabled }" @click="onAddCustom">
+				<text class="custom-btn-text">{{ notifyEnabled ? '添加提醒' : '通知已关闭，先到设置页开启' }}</text>
+			</view>
+		</page-container>
+
 		<!-- 待提醒列表：有编排才渲染 -->
 		<page-container v-if="noticeList.length > 0">
 			<view class="notice-head">
@@ -17,12 +41,17 @@
 			<!-- 一条 = 一个即将触发的系统通知 -->
 			<view class="notice-item" v-for="(item, index) in noticeList" :key="item.key">
 				<view class="notice-item-main">
-					<text class="notice-item-title">{{ item.title }}</text>
+					<view class="notice-item-title-row">
+						<text class="notice-item-title">{{ item.title }}</text>
+						<!-- 自定义项单独打标，避免和升级提醒混在一起看不清来源 -->
+						<text class="notice-item-tag" v-if="item.isCustom">自定义</text>
+					</view>
 					<text class="notice-item-content">{{ item.content }}</text>
 				</view>
 				<view class="notice-item-side">
 					<text class="notice-item-remain">{{ item.remainText }}</text>
 					<text class="notice-item-time">{{ item.timeText }}</text>
+					<text class="notice-item-cancel" v-if="item.isCustom" @click="onCancelCustom(item.key)">取消</text>
 				</view>
 			</view>
 		</page-container>
@@ -41,9 +70,9 @@
 </template>
 
 <script setup lang="uts">
-	import { computed, watch } from 'vue'
-	import { noticeList, refreshNotices } from '@/components/notice-view/notice.uts'
-	import { notifyEnabled } from '@/utils/notify.uts'
+	import { computed, watch, ref } from 'vue'
+	import { noticeList, refreshNotices, formatWhen } from '@/components/notice-view/notice.uts'
+	import { notifyEnabled, addCustomAlarm, removeCustomAlarm, parseCustomTrigger } from '@/utils/notify.uts'
 
 	const props = defineProps({
 		// 由父组件控制：滚动时隐藏、静止后显示，与底部导航栏同步
@@ -63,6 +92,141 @@
 	const emptyTip = computed(() : string => {
 		return notifyEnabled.value ? '建筑、实验室、宠物屋升级完成后会在这里提醒' : '通知已关闭，可在设置页开启提醒'
 	})
+
+	// 自定义提醒的延时时长：5 秒专门用来验证通知链路，其余按日常使用的常见间隔
+	// 最后一项「自定义」不按延时算，而是让用户直接输入具体时刻
+	class DelayOption {
+		label : string
+		value : number
+
+		constructor(label : string, value : number) {
+			this.label = label
+			this.value = value
+		}
+	}
+
+	// 延时选项用正数毫秒；自定义用 0 作标记，二者不会冲突
+	const CUSTOM_DELAY : number = 0
+
+	const delayOptions : DelayOption[] = [
+		new DelayOption('5 秒', 5000),
+		new DelayOption('1 分钟', 60000),
+		new DelayOption('5 分钟', 300000),
+		new DelayOption('15 分钟', 900000),
+		new DelayOption('30 分钟', 1800000),
+		new DelayOption('1 小时', 3600000),
+		new DelayOption('自定义', CUSTOM_DELAY)
+	]
+
+	const customDelay = ref(60000)
+	const customTitle = ref('')
+	const customContent = ref('')
+	const customTimeText = ref('')
+
+	const pad2 = (n : number) : string => {
+		return n < 10 ? `0${n}` : `${n}`
+	}
+
+	// 选「自定义」时预填「当前时间 + 1 小时」，用户只需要改小时 / 分钟，不用从空白开始敲
+	const onPickDelay = (value : number) => {
+		customDelay.value = value
+		if (value != CUSTOM_DELAY) {
+			return
+		}
+		if (customTimeText.value.trim().length > 0) {
+			return
+		}
+		const at = new Date(Date.now() + 3600000)
+		customTimeText.value = `${pad2(at.getHours())}:${pad2(at.getMinutes())}`
+	}
+
+	// 输入框用受控写法：value 由 ref 驱动，input 事件回写，避免依赖 v-model 的编译差异
+	const onTitleInput = (e : UniInputEvent) => {
+		customTitle.value = e.detail.value
+	}
+
+	const onContentInput = (e : UniInputEvent) => {
+		customContent.value = e.detail.value
+	}
+
+	const onCustomTimeInput = (e : UniInputEvent) => {
+		customTimeText.value = e.detail.value
+	}
+
+	// 输入时就把解析结果翻译成人话：格式对错、会不会顺延到明天，用户一眼能看到
+	const customHint = computed(() : string => {
+		if (customTimeText.value.trim().length == 0) {
+			return '格式：18:30（今天已过则明天）或 12-25 18:30'
+		}
+		const at = parseCustomTrigger(customTimeText.value, Date.now())
+		if (at < 0) {
+			return '格式不对，示例：18:30 或 12-25 18:30'
+		}
+		return `将于 ${formatWhen(at, Date.now())} 提醒`
+	})
+
+	const customHintBad = computed(() : boolean => {
+		if (customTimeText.value.trim().length == 0) {
+			return false
+		}
+		return parseCustomTrigger(customTimeText.value, Date.now()) < 0
+	})
+
+	// 添加自定义提醒：直接交给 addCustomAlarm，内部走的是和升级提醒同一个 syncAlarms
+	// 返回 false 说明系统没给精确闹钟权限，退到后台后可能延迟很久，必须明确提示
+	const onAddCustom = () => {
+		if (!notifyEnabled.value) {
+			uni.showToast({ title: '请先在设置页开启提醒', icon: 'none' })
+			return
+		}
+		const nowMs = Date.now()
+		const isCustom = customDelay.value == CUSTOM_DELAY
+		let delayMs = customDelay.value
+		let tip = ''
+		if (isCustom) {
+			const at = parseCustomTrigger(customTimeText.value, nowMs)
+			if (at < 0) {
+				uni.showToast({ title: '时间格式不对，示例：18:30 或 12-25 18:30', icon: 'none' })
+				return
+			}
+			if (at <= nowMs + 2000) {
+				uni.showToast({ title: '这个时间已经过去了，请选未来的时间', icon: 'none' })
+				return
+			}
+			// 编排层统一按「延时」登记，这里换算成距现在的毫秒数，仍然只走 addCustomAlarm 一个入口
+			delayMs = at - nowMs
+			tip = `${formatWhen(at, nowMs)}提醒`
+		} else {
+			let label = '1 分钟'
+			for (let i = 0; i < delayOptions.length; i++) {
+				if (delayOptions[i].value == delayMs) {
+					label = delayOptions[i].label
+					break
+				}
+			}
+			tip = `${label}后提醒`
+		}
+		const exact = addCustomAlarm(delayMs, customTitle.value, customContent.value)
+		customTitle.value = ''
+		customContent.value = ''
+		// 自定义时间用掉就清空：下次再选「自定义」会重新按当前时间预填，避免残留一个已过去的时刻
+		if (isCustom) {
+			customTimeText.value = ''
+		}
+		refreshNotices()
+		if (exact) {
+			uni.showToast({ title: `${tip}，可退回桌面查看`, icon: 'none' })
+		} else {
+			uni.showToast({ title: '无精确闹钟权限，退到后台可能延迟很久', icon: 'none' })
+		}
+	}
+
+	// 取消自定义提醒：只有自定义项能取消，升级提醒由数据变化自动撤销
+	const onCancelCustom = (key : string) => {
+		removeCustomAlarm(key)
+		refreshNotices()
+		uni.showToast({ title: '已取消该提醒', icon: 'none' })
+	}
 
 	// 停留本页时每 30 秒刷新一次：剩余时间保持准确，到点的那条自动消失
 	let tickTimer = -1
@@ -168,10 +332,29 @@
 		margin-right: 10px;
 	}
 
+	.notice-item-title-row {
+		/* 标题与「自定义」标签同一行 */
+		flex-direction: row;
+		align-items: center;
+	}
+
 	.notice-item-title {
 		font-size: 14px;
 		font-weight: 500;
 		color: #1F2329;
+	}
+
+	.notice-item-tag {
+		/* 自定义来源标记：与升级提醒区分开 */
+		font-size: 10px;
+		color: #4F46E5;
+		margin-left: 6px;
+		padding-left: 6px;
+		padding-right: 6px;
+		padding-top: 1px;
+		padding-bottom: 1px;
+		border-radius: 6px;
+		background-color: rgba(79, 70, 229, 0.12);
 	}
 
 	.notice-item-content {
@@ -196,6 +379,114 @@
 		font-size: 12px;
 		color: #8A8F99;
 		margin-top: 4px;
+	}
+
+	.notice-item-cancel {
+		/* 取消按钮：只出现在自定义提醒上 */
+		font-size: 12px;
+		color: #DC2626;
+		margin-top: 4px;
+	}
+
+	.custom-head {
+		/* 自定义提醒标题区：标题在上、说明在下 */
+		flex-direction: column;
+	}
+
+	.custom-title {
+		font-size: 16px;
+		font-weight: 500;
+		color: #1F2329;
+	}
+
+	.custom-desc {
+		font-size: 12px;
+		color: #8A8F99;
+		margin-top: 6px;
+		line-height: 18px;
+	}
+
+	.chips {
+		/* 延时时长选项：自动换行排列 */
+		flex-direction: row;
+		flex-wrap: wrap;
+		margin-top: 12px;
+	}
+
+	.chip {
+		/* 选项胶囊：未选中为浅灰底，选中为主色底 */
+		padding-left: 12px;
+		padding-right: 12px;
+		padding-top: 6px;
+		padding-bottom: 6px;
+		margin-right: 8px;
+		margin-top: 8px;
+		border-radius: 14px;
+		background-color: rgba(31, 35, 41, 0.06);
+	}
+
+	.chip-active {
+		background-color: rgba(79, 70, 229, 0.14);
+	}
+
+	.chip-off {
+		/* 通知关闭时选项变淡，表示暂不可用 */
+		opacity: 0.45;
+	}
+
+	.chip-text {
+		font-size: 12px;
+		color: #4E5969;
+	}
+
+	.chip-text-active {
+		color: #4F46E5;
+		font-weight: 500;
+	}
+
+	.custom-input {
+		/* 标题 / 正文输入框：浅底圆角，与卡片风格一致 */
+		height: 36px;
+		margin-top: 10px;
+		padding-left: 12px;
+		padding-right: 12px;
+		border-radius: 10px;
+		background-color: rgba(31, 35, 41, 0.05);
+		font-size: 13px;
+		color: #1F2329;
+	}
+
+	.custom-hint {
+		/* 自定义时间的解析预览：正常为灰字，格式不对时变红 */
+		font-size: 12px;
+		color: #8A8F99;
+		margin-top: 6px;
+		line-height: 18px;
+	}
+
+	.custom-hint-bad {
+		color: #DC2626;
+	}
+
+	.custom-btn {
+		/* 添加按钮：主色胶囊 */
+		height: 38px;
+		margin-top: 12px;
+		border-radius: 19px;
+		background-color: rgba(79, 70, 229, 0.14);
+		align-items: center;
+		justify-content: center;
+	}
+
+	.custom-btn-off {
+		/* 通知关闭时按钮变淡 */
+		opacity: 0.45;
+	}
+
+	.custom-btn-text {
+		font-size: 14px;
+		color: #4F46E5;
+		font-weight: 500;
 	}
 
 	.notice-empty {
