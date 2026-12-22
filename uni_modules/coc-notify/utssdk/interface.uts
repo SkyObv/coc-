@@ -24,6 +24,11 @@ export type NotifyPendingItem = {
   triggerAtMs : number
   title : string
   content : string
+  /**
+   * 日历日程的提醒提前量（分钟）：0 表示准时提醒，不传时默认 0。
+   * 仅日历模式生效；应用通知模式的提前量已由 triggerAtMs 直接体现，不受此字段影响。
+   */
+  remindMinutes? : number
 }
 
 /** 编排一条通知，返回 exact（精确闹钟）/ inexact（无精确闹钟权限，降级为非精确） */
@@ -94,15 +99,49 @@ export type OpenVendorManagerApp = () => boolean
 export type FlushMissedNotifies = () => number
 
 /**
- * 闹钟登记方式
+ * 提醒登记方式
  * exact      ：setExactAndAllowWhileIdle，普通精确闹钟，不占用状态栏闹钟图标
  * alarmClock ：setAlarmClock，系统级闹钟，Doze 与多数 ROM 的清理策略下存活率更高，
  *              代价是状态栏 / 锁屏会显示闹钟图标（属于系统全局唯一的「下一个闹钟」提示）
+ * calendar   ：写入系统日历日程，提醒由系统日历触发（应用退出后仍可靠），
+ *              提前量由每条日程的 remindMinutes 决定，需要日历读写权限
  */
-export type AlarmMode = 'exact' | 'alarmClock'
+export type AlarmMode = 'exact' | 'alarmClock' | 'calendar'
 
 /** 设置闹钟登记方式；已登记的闹钟不会自动重建，需要调用方随后重排 */
 export type SetAlarmMode = (mode : AlarmMode) => void
 
 /** 读取当前闹钟登记方式 */
 export type GetAlarmMode = () => AlarmMode
+
+/* ===================== 日历日程提醒（正式接口） ===================== */
+
+/** 本应用是否已获得日历读写权限 */
+export type CanWriteCalendar = () => boolean
+
+/** 申请日历读写权限（Android 危险权限，需运行时授权） */
+export type RequestCalendarPermission = (callback : (granted : boolean) => void) => void
+
+/**
+ * 全量重写本应用的日程：先按 CUSTOM_APP_PACKAGE 标记删除旧的全部，再写入新清单。
+ * 只负责写入，不做变化检测；调用方需在「期望清单真正变化」时才调用，避免每分钟全量重写。
+ * 返回实际写入的条数。
+ */
+export type SyncCalendarEvents = (items : Array<NotifyPendingItem>) => number
+
+/** 按 CUSTOM_APP_PACKAGE 标记删除本应用写入的全部日程，返回删除条数 */
+export type ClearCalendarEvents = () => number
+
+/** 读取本应用写入的全部日程（供通知页在日历模式下展示） */
+export type GetCalendarPending = () => Array<NotifyPendingItem>
+
+/* ===================== 日历提醒最小验证（临时，验证通过后移除） ===================== */
+
+/**
+ * 最小验证临时入口：写一条 minutesFromNow 分钟后的日历事件（闹钟式提醒），
+ * 事件保留供真机观察，返回完整的验证说明文本。
+ */
+export type TestCalendarEvent = (minutesFromNow : number) => string
+
+/** 最小验证临时入口：按 CUSTOM_APP_PACKAGE 标记删除本应用写入的全部日历事件，返回删除条数 */
+export type TestCalendarClear = () => number

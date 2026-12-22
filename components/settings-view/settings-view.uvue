@@ -29,7 +29,7 @@
 			</view>
 		</page-container>
 
-		<!-- 闹钟方式：普通精确闹钟 / 系统级闹钟，用户可按自己的 ROM 表现选择 -->
+		<!-- 闹钟方式：普通精确闹钟 / 系统级闹钟 / 系统日历日程，用户可按自己的 ROM 表现选择 -->
 		<page-container>
 			<view class="row-main">
 				<text class="row-title">闹钟方式</text>
@@ -43,13 +43,13 @@
 			</view>
 		</page-container>
 
-		<!-- 系统权限：通知权限 / 精确闹钟，未开启时通知可能不弹或延迟 -->
+		<!-- 系统权限：日历模式下仅需日历权限，其余权限（自启动 / 后台保活等）无需开启 -->
 		<page-container>
 			<view class="row-main">
 				<text class="row-title">系统权限</text>
-				<text class="row-desc">权限缺失时提醒会失效，建议两项都保持已开启</text>
+				<text class="row-desc">{{ permDesc }}</text>
 			</view>
-			<view class="perm-row">
+			<view class="perm-row" v-if="alarmMode != 'calendar'">
 				<view class="row-main">
 					<text class="perm-name">通知权限</text>
 					<text class="perm-state" :class="{ ok: notifyOk }">{{ notifyOk ? '已开启' : '未开启，通知不会弹出' }}</text>
@@ -58,7 +58,7 @@
 					<text class="perm-btn-text">{{ notifyOk ? '查看' : '去开启' }}</text>
 				</view>
 			</view>
-			<view class="perm-row">
+			<view class="perm-row" v-if="alarmMode != 'calendar'">
 				<view class="row-main">
 					<text class="perm-name">精确闹钟</text>
 					<text class="perm-state" :class="{ ok: exactOk }">{{ exactOk ? '已开启' : '未开启，提醒可能延迟' }}</text>
@@ -67,7 +67,7 @@
 					<text class="perm-btn-text">{{ exactOk ? '查看' : '去开启' }}</text>
 				</view>
 			</view>
-			<view class="perm-row">
+			<view class="perm-row" v-if="alarmMode != 'calendar'">
 				<view class="row-main">
 					<text class="perm-name">后台运行保护</text>
 					<text class="perm-state" :class="{ ok: batteryOk }">{{ batteryOk ? '已加入电池优化白名单' : '未加入，上滑清理应用后提醒会失效' }}</text>
@@ -76,7 +76,7 @@
 					<text class="perm-btn-text">{{ batteryOk ? '查看' : '去设置' }}</text>
 				</view>
 			</view>
-			<view class="perm-row">
+			<view class="perm-row" v-if="alarmMode != 'calendar'">
 				<view class="row-main">
 					<text class="perm-name">自启动</text>
 					<text class="perm-state">需在系统设置中手动开启，否则清理应用后闹钟会被撤销</text>
@@ -85,7 +85,7 @@
 					<text class="perm-btn-text">去开启</text>
 				</view>
 			</view>
-			<view class="perm-row">
+			<view class="perm-row" v-if="alarmMode != 'calendar'">
 				<view class="row-main">
 					<text class="perm-name">后台高耗电</text>
 					<text class="perm-state">未允许时应用退到后台约 8 秒就会被系统冻结，到点提醒会卡在系统队列里不弹</text>
@@ -94,7 +94,7 @@
 					<text class="perm-btn-text">去设置</text>
 				</view>
 			</view>
-			<view class="perm-row">
+			<view class="perm-row" v-if="alarmMode != 'calendar'">
 				<view class="row-main">
 					<text class="perm-name">后台冻结</text>
 					<text class="perm-state">最关键的一条。入口名称随系统版本变化：i管家 → 应用管理 → 后台冻结 / 应用冻结 / 深度睡眠；找不到就用最近任务下拉锁定本应用</text>
@@ -119,6 +119,33 @@
 				</view>
 				<view class="perm-btn" @click="onTest">
 					<text class="perm-btn-text">测试</text>
+				</view>
+			</view>
+			<view class="perm-row">
+				<view class="row-main">
+					<text class="perm-name">日历权限</text>
+					<text class="perm-state">{{ calendarOk ? '已授权' : '未授权，无法写入日历' }}</text>
+				</view>
+				<view class="perm-btn" @click="onCalendarPermission">
+					<text class="perm-btn-text">申请</text>
+				</view>
+			</view>
+			<view class="perm-row">
+				<view class="row-main">
+					<text class="perm-name">日历写入测试</text>
+					<text class="perm-state">写入 5 分钟后的系统日历事件，验证可见 / 到点响 / 可改提醒</text>
+				</view>
+				<view class="perm-btn" @click="onCalendarTest">
+					<text class="perm-btn-text">测试</text>
+				</view>
+			</view>
+			<view class="perm-row">
+				<view class="row-main">
+					<text class="perm-name">清理日历测试事件</text>
+					<text class="perm-state">只删除本应用写入的日历事件</text>
+				</view>
+				<view class="perm-btn" @click="onCalendarClear">
+					<text class="perm-btn-text">清理</text>
 				</view>
 			</view>
 		</page-container>
@@ -153,7 +180,7 @@
 		addCustomAlarm
 	} from '@/utils/notify.uts'
 	import { refreshNotices } from '@/components/notice-view/notice.uts'
-	import { AlarmMode } from '@/uni_modules/coc-notify'
+	import { AlarmMode, requestCalendarPermission, testCalendarEvent, testCalendarClear } from '@/uni_modules/coc-notify'
 
 	// 提前提醒选项：0 表示准时
 	class AdvanceOption {
@@ -188,14 +215,26 @@
 
 	const alarmModeOptions : AlarmModeOption[] = [
 		new AlarmModeOption('普通精确闹钟', 'exact'),
-		new AlarmModeOption('系统级闹钟', 'alarmClock')
+		new AlarmModeOption('系统级闹钟', 'alarmClock'),
+		new AlarmModeOption('系统日历日程', 'calendar')
 	]
 
-	// 当前方式的说明文案：直接告诉用户两种方式的取舍，避免来回切换试错
+	// 当前方式的说明文案：直接告诉用户三种方式的取舍，避免来回切换试错
 	const alarmModeDesc = computed(() : string => {
-		return alarmMode.value == 'alarmClock'
-			? '系统级闹钟，清理应用后更不容易被撤销；状态栏会显示闹钟图标'
-			: '普通精确闹钟，不占用状态栏图标；清理应用后可能被系统撤销'
+		if (alarmMode.value == 'alarmClock') {
+			return '系统级闹钟，清理应用后更不容易被撤销'
+		}
+		if (alarmMode.value == 'calendar') {
+			return '日程由系统日历通知，应用退出后仍可靠；提前量跟随上方「提前提醒」设置'
+		}
+		return '普通精确闹钟，清理应用后可能失效'
+	})
+
+	// 系统权限区块的说明：日历模式下只依赖日历权限，其余权限（自启动 / 后台保活等）都无需开启
+	const permDesc = computed(() : string => {
+		return alarmMode.value == 'calendar'
+			? '日历模式由系统日历提醒，仅需日历权限，其余权限无需开启'
+			: '权限缺失时提醒会失效，建议都保持已开启'
 	})
 
 	const props = defineProps({
@@ -216,6 +255,8 @@
 	const notifyOk = ref(false)
 	const exactOk = ref(false)
 	const batteryOk = ref(false)
+	// 日历权限状态（最小验证）：由申请回调更新，不参与 refreshPerm
+	const calendarOk = ref(false)
 
 	const refreshPerm = () => {
 		notifyOk.value = notifyAllowed()
@@ -268,10 +309,24 @@
 		}
 		setNotifyAlarmMode(value)
 		refreshNotices()
-		uni.showToast({
-			title: value == 'alarmClock' ? '已切换为系统级闹钟' : '已切换为普通精确闹钟',
-			icon: 'none'
-		})
+		if (value == 'calendar') {
+			// 切到日历：申请日历读写权限，授权后重新同步写入日程
+			requestCalendarPermission((granted : boolean) => {
+				calendarOk.value = granted
+				if (granted) {
+					resyncAlarms()
+					refreshNotices()
+					uni.showToast({ title: '已切换为系统日历日程', icon: 'none' })
+				} else {
+					uni.showToast({ title: '已切换，但未获得日历权限，无法写入日程', icon: 'none' })
+				}
+			})
+		} else {
+			uni.showToast({
+				title: value == 'alarmClock' ? '已切换为系统级闹钟' : '已切换为普通精确闹钟',
+				icon: 'none'
+			})
+		}
 	}
 
 	const onOpenExactSettings = () => {
@@ -328,6 +383,17 @@
 			uni.showToast({ title: '请先开启提醒', icon: 'none' })
 			return
 		}
+		// 日历模式：测试入口改为写一条 1 分钟后的日历日程，验证日历提醒链路
+		if (alarmMode.value == 'calendar') {
+			const msg = testCalendarEvent(1)
+			uni.showModal({
+				title: '日历提醒验证',
+				content: msg,
+				showCancel: false,
+				confirmText: '知道了'
+			})
+			return
+		}
 		const preview = previewNotify()
 		let title = '测试提醒'
 		let content = '如果你看到这条通知，说明提醒功能正常'
@@ -343,6 +409,31 @@
 		} else {
 			uni.showToast({ title: '无精确闹钟权限，退到后台可能延迟很久', icon: 'none' })
 		}
+	}
+
+	// 日历提醒最小验证：申请日历读写权限（危险权限，需运行时授权）
+	const onCalendarPermission = () => {
+		requestCalendarPermission((granted : boolean) => {
+			calendarOk.value = granted
+			uni.showToast({ title: granted ? '日历权限已授权' : '未获得日历权限', icon: 'none' })
+		})
+	}
+
+	// 日历提醒最小验证：写入 5 分钟后的系统日历事件，返回的说明用弹窗展示
+	const onCalendarTest = () => {
+		const msg = testCalendarEvent(5)
+		uni.showModal({
+			title: '日历提醒验证',
+			content: msg,
+			showCancel: false,
+			confirmText: '知道了'
+		})
+	}
+
+	// 日历提醒最小验证：清理本应用写入的全部日历事件
+	const onCalendarClear = () => {
+		const removed = testCalendarClear()
+		uni.showToast({ title: `已清理 ${removed} 条测试事件`, icon: 'none' })
 	}
 
 	watch(() : boolean => {

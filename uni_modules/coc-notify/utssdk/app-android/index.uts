@@ -13,6 +13,13 @@ import Uri from 'android.net.Uri';
 import RingtoneManager from 'android.media.RingtoneManager';
 import PowerManager from 'android.os.PowerManager';
 import Log from 'android.util.Log';
+import CalendarContract from 'android.provider.CalendarContract';
+import BaseColumns from 'android.provider.BaseColumns';
+import ContentValues from 'android.content.ContentValues';
+import ContentProviderOperation from 'android.content.ContentProviderOperation';
+import ContentUris from 'android.content.ContentUris';
+import PackageManager from 'android.content.pm.PackageManager';
+import TimeZone from 'java.util.TimeZone';
 import {
   NotifyOptions,
   NotifyPendingItem,
@@ -34,7 +41,14 @@ import {
   FlushMissedNotifies,
   AlarmMode,
   SetAlarmMode,
-  GetAlarmMode
+  GetAlarmMode,
+  RequestCalendarPermission,
+  CanWriteCalendar,
+  SyncCalendarEvents,
+  ClearCalendarEvents,
+  GetCalendarPending,
+  TestCalendarEvent,
+  TestCalendarClear
 } from '../interface.uts';
 
 const RECEIVER_CLASS : string = 'uts.sdk.modules.cocNotify.AlarmReceiver'
@@ -55,6 +69,7 @@ const TAG : string = 'CocNotify'
 const KEY_ALARM_MODE : string = 'alarm_mode'
 const MODE_EXACT : string = 'exact'
 const MODE_ALARM_CLOCK : string = 'alarmClock'
+ const MODE_CALENDAR : string = 'calendar'
 
 // 补弹的时间窗口：只补发「刚过去不久」的提醒。
 // 应用被冻结期间可能攒下很多条记录，太久远的补弹出来只会变成骚扰
@@ -213,7 +228,13 @@ function writePending(context : Context, options : NotifyOptions) {
 // 闹钟登记方式：默认普通精确闹钟（不占用状态栏闹钟图标）
 function readAlarmMode(context : Context) : string {
   const v = context.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE).getString(KEY_ALARM_MODE, '') ?? ''
-  return v == MODE_ALARM_CLOCK ? MODE_ALARM_CLOCK : MODE_EXACT
+  if (v == MODE_ALARM_CLOCK) {
+    return MODE_ALARM_CLOCK
+  }
+  if (v == MODE_CALENDAR) {
+    return MODE_CALENDAR
+  }
+  return MODE_EXACT
 }
 
 function keyToRequestCode(key : string) : number {
@@ -488,7 +509,8 @@ export const getPendingNotifies : GetPendingNotifies = function () : Array<Notif
       key: keys[i],
       triggerAtMs: at,
       title: readPendingTitle(context, keys[i]),
-      content: readPendingText(context, keys[i])
+      content: readPendingText(context, keys[i]),
+      remindMinutes: 0
     }
     out.push(item)
   }
@@ -585,13 +607,20 @@ export const requestIgnoreBatteryOptimizations : RequestIgnoreBatteryOptimizatio
 
 export const setAlarmMode : SetAlarmMode = function (mode : AlarmMode) {
   const context = UTSAndroid.getAppContext()!
-  const value = mode == 'alarmClock' ? MODE_ALARM_CLOCK : MODE_EXACT
+  const value = mode == 'alarmClock' ? MODE_ALARM_CLOCK : (mode == 'calendar' ? MODE_CALENDAR : MODE_EXACT)
   context.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE).edit().putString(KEY_ALARM_MODE, value).apply()
 }
 
 export const getAlarmMode : GetAlarmMode = function () : AlarmMode {
   const context = UTSAndroid.getAppContext()!
-  return readAlarmMode(context) == MODE_ALARM_CLOCK ? 'alarmClock' : 'exact'
+  const m = readAlarmMode(context)
+  if (m == MODE_ALARM_CLOCK) {
+    return 'alarmClock'
+  }
+  if (m == MODE_CALENDAR) {
+    return 'calendar'
+  }
+  return 'exact'
 }
 
 export const openAutoStartSettings : OpenAutoStartSettings = function () : boolean {
@@ -682,4 +711,251 @@ export const openVendorManagerApp : OpenVendorManagerApp = function () : boolean
     e.printStackTrace()
   }
   return false
+}
+
+/* ===================== 日历日程提醒（正式 + 最小验证临时入口） ===================== */
+
+const PERM_READ_CALENDAR : string = 'android.permission.READ_CALENDAR'
+const PERM_WRITE_CALENDAR : string = 'android.permission.WRITE_CALENDAR'
+// 正式日程的 CUSTOM_APP_URI 前缀：coc://notify/<key>，key 用 buildKey 产出的五段式字符串
+const CAL_URI_PREFIX : string = 'coc://notify/'
+// 最小验证临时事件用的固定 URI 与标题前缀，便于与正式日程区分
+const CAL_TEST_CUSTOM_URI : string = 'coc-notify://calendar-test'
+const CAL_TEST_TITLE_PREFIX : string = 'coc-notify 测试'
+
+function hasCalendarPermission(context : Context) : boolean {
+  return context.checkSelfPermission(PERM_READ_CALENDAR) == PackageManager.PERMISSION_GRANTED &&
+    context.checkSelfPermission(PERM_WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED
+}
+
+export const requestCalendarPermission : RequestCalendarPermission = function (callback : (granted : boolean) => void) {
+  const activity = UTSAndroid.getUniActivity()
+  if (activity == null) {
+    callback(false)
+    return
+  }
+  UTSAndroid.requestSystemPermission(activity!, [PERM_READ_CALENDAR, PERM_WRITE_CALENDAR], (allRight : boolean, grantedList : Array<string>) => {
+    callback(allRight)
+  }, (doNotAskAgain : boolean, grantedList : Array<string>) => {
+    callback(false)
+  })
+}
+
+// 取第一个「可见且可写」的日历。CALENDAR_ACCESS_LEVEL >= 500 表示拥有者/可写权限
+function queryFirstWritableCalendarId(context : Context) : Long {
+  const resolver = context.getContentResolver()!
+  let calId : Long = (0).toLong()
+  try {
+    const selection = `${CalendarContract.Calendars.VISIBLE}=1 AND ${CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL}>=500`
+    const cursor = resolver.query(CalendarContract.Calendars.CONTENT_URI, null, selection, null, null)
+    if (cursor != null) {
+      if (cursor.moveToFirst()) {
+        calId = cursor.getLong(cursor.getColumnIndex(BaseColumns._ID))
+      }
+      cursor.close()
+    }
+  } catch (e : Exception) {
+    Log.d(TAG, `calendar query failed: ${e.message}`)
+  }
+  return calId
+}
+
+// 按 CUSTOM_APP_PACKAGE 标记删除本应用写入的全部事件，返回删除前命中的条数
+function clearAppCalendarEvents(context : Context) : number {
+  const resolver = context.getContentResolver()!
+  const pkg = context.getPackageName()
+  const where = `${CalendarContract.Events.CUSTOM_APP_PACKAGE}='${pkg}'`
+  let count = 0
+  try {
+    const cursor = resolver.query(CalendarContract.Events.CONTENT_URI, null, where, null, null)
+    if (cursor != null) {
+      count = cursor.getCount()
+      cursor.close()
+    }
+  } catch (e : Exception) {
+    Log.d(TAG, `calendar count failed: ${e.message}`)
+  }
+  try {
+    const ops = new ArrayList<ContentProviderOperation>()
+    ops.add(ContentProviderOperation.newDelete(CalendarContract.Events.CONTENT_URI).withSelection(where, null).build())
+    resolver.applyBatch(CalendarContract.AUTHORITY, ops)
+  } catch (e : Exception) {
+    Log.d(TAG, `calendar delete failed: ${e.message}`)
+  }
+  return count
+}
+
+// 本应用是否已获得日历读写权限（正式接口，供设置页展示权限状态）
+export const canWriteCalendar : CanWriteCalendar = function () : boolean {
+  const context = UTSAndroid.getAppContext()!
+  return hasCalendarPermission(context)
+}
+
+// 按 CUSTOM_APP_PACKAGE 标记删除本应用写入的全部日程（正式接口）
+export const clearCalendarEvents : ClearCalendarEvents = function () : number {
+  const context = UTSAndroid.getAppContext()!
+  return clearAppCalendarEvents(context)
+}
+
+// 全量重写本应用的日程：先按标记清空旧的，再按新清单逐条写入，返回写入条数。
+// 变化检测与节流交给调用方（业务层），这里不做，避免重复实现两套判定
+export const syncCalendarEvents : SyncCalendarEvents = function (items : Array<NotifyPendingItem>) : number {
+  const context = UTSAndroid.getAppContext()!
+  if (!hasCalendarPermission(context)) {
+    return 0
+  }
+  const calId = queryFirstWritableCalendarId(context)
+  if (calId == (0).toLong()) {
+    return 0
+  }
+  clearAppCalendarEvents(context)
+  const resolver = context.getContentResolver()!
+  const pkg = context.getPackageName()
+  const tz = TimeZone.getDefault().getID()
+  let written = 0
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]
+    try {
+      const values = new ContentValues()
+      values.put(CalendarContract.Events.CALENDAR_ID, calId)
+      values.put(CalendarContract.Events.TITLE, item.title)
+      values.put(CalendarContract.Events.DESCRIPTION, item.content)
+      values.put(CalendarContract.Events.DTSTART, item.triggerAtMs.toLong())
+      values.put(CalendarContract.Events.DTEND, (item.triggerAtMs + 60000).toLong())
+      values.put(CalendarContract.Events.EVENT_TIMEZONE, tz)
+      values.put(CalendarContract.Events.HAS_ALARM, (1).toInt())
+      values.put(CalendarContract.Events.CUSTOM_APP_PACKAGE, pkg)
+      values.put(CalendarContract.Events.CUSTOM_APP_URI, `${CAL_URI_PREFIX}${item.key}`)
+
+      const eventUri = resolver.insert(CalendarContract.Events.CONTENT_URI, values)
+      if (eventUri == null) {
+        continue
+      }
+      const eventId = ContentUris.parseId(eventUri)
+
+      // 通知式提醒：提前量取业务层传入的 remindMinutes（不传默认 0 准时），METHOD_ALERT
+      const remindMinutes : number = item.remindMinutes ?? 0
+      const remValues = new ContentValues()
+      remValues.put(CalendarContract.Reminders.EVENT_ID, eventId)
+      remValues.put(CalendarContract.Reminders.MINUTES, remindMinutes.toInt())
+      remValues.put(CalendarContract.Reminders.METHOD, CalendarContract.Reminders.METHOD_ALERT)
+      resolver.insert(CalendarContract.Reminders.CONTENT_URI, remValues)
+      written++
+    } catch (e : Exception) {
+      Log.d(TAG, `calendar sync item failed: ${e.message}`)
+    }
+  }
+  return written
+}
+
+// 读取本应用写入的全部日程（正式接口），从 CUSTOM_APP_URI 还原 key，按写入顺序返回
+export const getCalendarPending : GetCalendarPending = function () : Array<NotifyPendingItem> {
+  const context = UTSAndroid.getAppContext()!
+  const out : Array<NotifyPendingItem> = []
+  const resolver = context.getContentResolver()!
+  const pkg = context.getPackageName()
+  const where = `${CalendarContract.Events.CUSTOM_APP_PACKAGE}='${pkg}'`
+  try {
+    const cursor = resolver.query(CalendarContract.Events.CONTENT_URI, null, where, null, null)
+    if (cursor != null) {
+      while (cursor.moveToNext()) {
+        const eventId = cursor.getLong(cursor.getColumnIndex(BaseColumns._ID))
+        const title = cursor.getString(cursor.getColumnIndex(CalendarContract.Events.TITLE)) ?? ''
+        const content = cursor.getString(cursor.getColumnIndex(CalendarContract.Events.DESCRIPTION)) ?? ''
+        const startMs = cursor.getLong(cursor.getColumnIndex(CalendarContract.Events.DTSTART))
+        const uri = cursor.getString(cursor.getColumnIndex(CalendarContract.Events.CUSTOM_APP_URI)) ?? ''
+        // 从 coc://notify/<key> 还原 key；非本应用前缀（如最小验证事件）跳过，不混进正式清单
+        if (!uri.startsWith(CAL_URI_PREFIX)) {
+          continue
+        }
+        // 读回该日程的提醒提前量：业务层据此判断「提前量变化」是否需要重写日历
+        let remindMinutes : number = 0
+        try {
+          const remCursor = resolver.query(CalendarContract.Reminders.CONTENT_URI, null,
+            `${CalendarContract.Reminders.EVENT_ID}=${eventId}`, null, null)
+          if (remCursor != null) {
+            if (remCursor.moveToFirst()) {
+              remindMinutes = remCursor.getInt(remCursor.getColumnIndex(CalendarContract.Reminders.MINUTES))
+            }
+            remCursor.close()
+          }
+        } catch (e : Exception) {
+          Log.d(TAG, `calendar reminder query failed: ${e.message}`)
+        }
+        const item : NotifyPendingItem = {
+          key: uri.substring(CAL_URI_PREFIX.length),
+          triggerAtMs: startMs.toDouble(),
+          title: title,
+          content: content,
+          remindMinutes: remindMinutes
+        }
+        out.push(item)
+      }
+      cursor.close()
+    }
+  } catch (e : Exception) {
+    Log.d(TAG, `calendar pending query failed: ${e.message}`)
+  }
+  return out
+}
+
+// 最小验证临时入口：写入 minutesFromNow 分钟后的日历事件（通知式提醒），事件保留供真机观察
+export const testCalendarEvent : TestCalendarEvent = function (minutesFromNow : number) : string {
+  const context = UTSAndroid.getAppContext()!
+  if (!hasCalendarPermission(context)) {
+    return '未获得日历读写权限，请先点击「申请日历权限」'
+  }
+  const calId = queryFirstWritableCalendarId(context)
+  if (calId == (0).toLong()) {
+    return '未找到可写的系统日历，请先在系统日历应用里启用 / 登录一个日历账户'
+  }
+
+  const triggerAtMs = Date.now() + minutesFromNow * 60 * 1000
+  const title = `${CAL_TEST_TITLE_PREFIX} ${minutesFromNow} 分钟后`
+  const description = 'coc-notify 日历提醒最小验证：到点应由系统日历通知式提醒（提示音 + 横幅），可在日历内修改提醒方式。'
+
+  const resolver = context.getContentResolver()!
+  let eventId : Long = (0).toLong()
+  try {
+    const values = new ContentValues()
+    values.put(CalendarContract.Events.CALENDAR_ID, calId)
+    values.put(CalendarContract.Events.TITLE, title)
+    values.put(CalendarContract.Events.DESCRIPTION, description)
+    values.put(CalendarContract.Events.DTSTART, triggerAtMs.toLong())
+    values.put(CalendarContract.Events.DTEND, triggerAtMs.toLong())
+    values.put(CalendarContract.Events.EVENT_TIMEZONE, TimeZone.getDefault().getID())
+    values.put(CalendarContract.Events.HAS_ALARM, (1).toInt())
+    values.put(CalendarContract.Events.CUSTOM_APP_PACKAGE, context.getPackageName())
+    values.put(CalendarContract.Events.CUSTOM_APP_URI, CAL_TEST_CUSTOM_URI)
+
+    const eventUri = resolver.insert(CalendarContract.Events.CONTENT_URI, values)
+    if (eventUri == null) {
+      return '日历事件写入失败（insert 返回 null）'
+    }
+    eventId = ContentUris.parseId(eventUri)
+
+    // 通知式提醒：提前 5 分钟，METHOD_ALERT（国产日历对 0/准时兼容差，用正整数才可靠）
+    const remValues = new ContentValues()
+    remValues.put(CalendarContract.Reminders.EVENT_ID, eventId)
+    remValues.put(CalendarContract.Reminders.MINUTES, (5).toInt())
+    remValues.put(CalendarContract.Reminders.METHOD, CalendarContract.Reminders.METHOD_ALERT)
+    resolver.insert(CalendarContract.Reminders.CONTENT_URI, remValues)
+  } catch (e : Exception) {
+    Log.d(TAG, `calendar insert failed: ${e.message}`)
+    return `日历事件写入异常：${e.message}`
+  }
+
+  return `已写入系统日历事件 #${eventId.toString()}：${title}\n` +
+    `触发时间：${minutesFromNow} 分钟后（通知式提醒，提前 5 分钟响铃）。\n` +
+    `验证步骤：\n` +
+    `1. 打开系统日历，应能看到该事件（事件可见）。\n` +
+    `2. 到点观察是否有提示音 + 横幅（通知式提醒生效）。\n` +
+    `3. 在日历内把提醒改成「提前 10 分钟」等，观察是否按新方式响（用户可改提醒）。\n` +
+    `4. 验证完成后点「清理日历测试事件」，只删除本应用写入的事件。`
+}
+
+// 最小验证临时入口：清理本应用写入的全部日历事件
+export const testCalendarClear : TestCalendarClear = function () : number {
+  const context = UTSAndroid.getAppContext()!
+  return clearAppCalendarEvents(context)
 }

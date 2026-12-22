@@ -28,6 +28,10 @@ import {
   flushMissedNotifies,
   setAlarmMode,
   getAlarmMode,
+  syncCalendarEvents,
+  clearCalendarEvents,
+  getCalendarPending,
+  canWriteCalendar,
   AlarmMode,
   NotifyOptions,
   NotifyPendingItem
@@ -265,6 +269,13 @@ function triggerAtOf(finishTs : number, nowMs : number) : number {
   return at
 }
 
+// 日历模式的提醒提前量（分钟）：最小 1 分钟。
+// 国产日历（MIUI / vivo / 荣耀等）把「准时提醒」（minutes=0）直接显示成「不提醒」，甚至到点不触发，
+// 因此日历模式下「准时」退化为「提前 1 分钟」，保证提醒可靠；应用通知模式不受影响，仍走 triggerAtOf。
+function calendarRemindMinutes() : number {
+  return advanceMinutes.value > 0 ? advanceMinutes.value : 1
+}
+
 // 一条待提醒：key 由 玩家 + 类别 + 项目 + 生效完成时间 拼成，同一升级项只会有一条
 // 用 effectiveFinishTs 而不是原始 finishTs：帮手一直指派无法取消，加速后的时间才是真实完成时间
 function buildKey(playerTag : string, kind : string, up : UpgradeItem) : string {
@@ -272,14 +283,16 @@ function buildKey(playerTag : string, kind : string, up : UpgradeItem) : string 
 }
 
 // playerTag 用于生成 key（稳定身份，改名不影响闹钟）；playerName 只用于显示文案
-function appendDesired(list : NotifyPendingItem[], playerTag : string, playerName : string, kind : string, ups : UpgradeItem[], nowMs : number) {
+// calendar：日历模式下日程时间取「完成时间」本身，提前量改由 remindMinutes 承载；
+//           应用通知模式下 triggerAtMs 已经是「完成时间往前推 advance」后的提醒时刻
+function appendDesired(list : NotifyPendingItem[], playerTag : string, playerName : string, kind : string, ups : UpgradeItem[], nowMs : number, calendar : boolean) {
   for (let i = 0; i < ups.length; i++) {
     const up = ups[i]
     // 已完成的项目不再提醒
     if (up.finished) {
       continue
     }
-    const at = triggerAtOf(up.effectiveFinishTs, nowMs)
+    const at = calendar ? up.effectiveFinishTs * 1000 : triggerAtOf(up.effectiveFinishTs, nowMs)
     if (at <= nowMs + 2000) {
       continue
     }
@@ -292,14 +305,16 @@ function appendDesired(list : NotifyPendingItem[], playerTag : string, playerNam
       key: buildKey(playerTag, kind, up),
       triggerAtMs: at,
       title: `${playerName} · ${up.name} 升级完成`,
-      content: detail
+      content: detail,
+      remindMinutes: calendar ? calendarRemindMinutes() : 0
     }
     list.push(item)
   }
 }
 
 // 自定义提醒并入期望清单：过期的不再进清单，顺手清掉本地记录
-function appendCustomDesired(list : NotifyPendingItem[], nowMs : number) {
+// calendar：日历模式下自定义提醒也带上提前量（国产日历对 minutes=0 会判成「不提醒」）
+function appendCustomDesired(list : NotifyPendingItem[], nowMs : number, calendar : boolean) {
   const items = customAlarms.value
   if (items.length == 0) {
     return
@@ -313,7 +328,17 @@ function appendCustomDesired(list : NotifyPendingItem[], nowMs : number) {
       continue
     }
     kept.push(it)
-    list.push(it)
+    if (calendar) {
+      list.push({
+        key: it.key,
+        triggerAtMs: it.triggerAtMs,
+        title: it.title,
+        content: it.content,
+        remindMinutes: calendarRemindMinutes()
+      })
+    } else {
+      list.push(it)
+    }
   }
   if (expired) {
     customAlarms.value = kept
@@ -322,28 +347,29 @@ function appendCustomDesired(list : NotifyPendingItem[], nowMs : number) {
 }
 
 // 把当前所有玩家的升级数据翻译成期望的提醒清单
-function buildDesired(nowMs : number) : NotifyPendingItem[] {
+// calendar：true 生成日历模式清单（triggerAtMs=完成时间 + remindMinutes 提前量），false 生成应用通知清单
+function buildDesired(nowMs : number, calendar : boolean) : NotifyPendingItem[] {
   const list : NotifyPendingItem[] = []
   const players = homeList.value
   for (let i = 0; i < players.length; i++) {
     const p = players[i]
     // 显示用 p.name（玩家可编辑的村庄名，未编辑时等于标签），key 仍用 p.id 保证稳定
-    appendDesired(list, p.id, p.name, '建筑工人', p.builder.list, nowMs)
-    appendDesired(list, p.id, p.name, '实验室', p.lab.list, nowMs)
-    appendDesired(list, p.id, p.name, '宠物屋', p.pet.list, nowMs)
+    appendDesired(list, p.id, p.name, '建筑工人', p.builder.list, nowMs, calendar)
+    appendDesired(list, p.id, p.name, '实验室', p.lab.list, nowMs, calendar)
+    appendDesired(list, p.id, p.name, '宠物屋', p.pet.list, nowMs, calendar)
     // 夜世界单独两类：两个世界的 id 区间互相穿插，靠 kind 不同保证闹钟 key 不会互相覆盖
-    appendDesired(list, p.id, p.name, '夜世界建筑工人', p.night.builder.list, nowMs)
-    appendDesired(list, p.id, p.name, '夜世界实验室', p.night.lab.list, nowMs)
+    appendDesired(list, p.id, p.name, '夜世界建筑工人', p.night.builder.list, nowMs, calendar)
+    appendDesired(list, p.id, p.name, '夜世界实验室', p.night.lab.list, nowMs, calendar)
   }
   // 自定义提醒与升级提醒放在同一份清单里，后续比对 / 登记逻辑完全一致
-  appendCustomDesired(list, nowMs)
+  appendCustomDesired(list, nowMs, calendar)
   return list
 }
 
 // 设置页「测试提醒」取一条真实待提醒的文案：不用等到真实到点，就能验证系统横幅的标题 / 正文格式
 // 没有待提醒项时返回 null，由调用方退回通用文案
 export function previewNotify() : NotifyPendingItem | null {
-  const desired = buildDesired(Date.now())
+  const desired = buildDesired(Date.now(), false)
   if (desired.length == 0) {
     return null
   }
@@ -368,16 +394,25 @@ function findPending(list : NotifyPendingItem[], key : string) : NotifyPendingIt
   return null
 }
 
-// 核心同步：以「当前数据」为准，把系统闹钟对齐到期望清单
+// 核心同步：以「当前数据」为准，把系统闹钟 / 日历日程对齐到期望清单
 // - 系统里有、数据里已经没有的 → 取消（升级完成 / 玩家删除 / 开关关闭）
 // - 时间不一致的 → 覆盖登记
-// 每分钟由 rebuildList 触发一次，开销很小（只有变化时才真正写闹钟）
+// 每分钟由 rebuildList 触发一次，开销很小（只有变化时才真正写闹钟 / 日历）
 export function syncAlarms() {
   if (!notifyEnabled.value) {
     return
   }
+  if (alarmMode.value == 'calendar') {
+    syncCalendarAlarms()
+  } else {
+    syncAppAlarms()
+  }
+}
+
+// 应用通知方式（exact / alarmClock）的同步：逐条比对，差异条目增量增删改
+function syncAppAlarms() {
   const nowMs = Date.now()
-  const desired = buildDesired(nowMs)
+  const desired = buildDesired(nowMs, false)
   const pending = getPendingNotifies()
   for (let i = 0; i < pending.length; i++) {
     if (!containsKey(desired, pending[i].key)) {
@@ -401,7 +436,42 @@ export function syncAlarms() {
   }
 }
 
-// 开关：关闭时立刻撤销全部系统闹钟；开启时按当前数据重新登记
+// 日历方式（calendar）的同步：原生层按整份清单全量重写，这里只做「变化检测」避免每分钟都刷写日历
+function syncCalendarAlarms() {
+  // 未授权时不写日历；授权入口在设置页（申请日历权限按钮），授权后由设置页触发一次 syncAlarms 即可
+  if (!canWriteCalendar()) {
+    return
+  }
+  const nowMs = Date.now()
+  const desired = buildDesired(nowMs, true)
+  const pending = getCalendarPending()
+  if (calendarListsEqual(desired, pending)) {
+    return
+  }
+  syncCalendarEvents(desired)
+}
+
+// 对比期望清单与系统日历里的实际清单：长度、每条的时间 / 标题 / 正文 / 提前量任一不同即视为有变化
+function calendarListsEqual(desired : NotifyPendingItem[], pending : NotifyPendingItem[]) : boolean {
+  if (desired.length != pending.length) {
+    return false
+  }
+  for (let i = 0; i < desired.length; i++) {
+    const p = findPending(pending, desired[i].key)
+    if (p == null) {
+      return false
+    }
+    if (Math.abs(p.triggerAtMs - desired[i].triggerAtMs) > 1000 ||
+        p.title != desired[i].title ||
+        p.content != desired[i].content ||
+        p.remindMinutes != desired[i].remindMinutes) {
+      return false
+    }
+  }
+  return true
+}
+
+// 开关：关闭时立刻撤销全部系统闹钟与日历日程；开启时按当前数据重新登记
 export function setNotifyEnabled(on : boolean) {
   notifyEnabled.value = on
   writeSetting(KEY_ENABLED, on ? '1' : '0')
@@ -409,17 +479,19 @@ export function setNotifyEnabled(on : boolean) {
     syncAlarms()
   } else {
     cancelAllNotify()
+    clearCalendarEvents()
   }
 }
 
 // 提前提醒：改完立即重排，通知页上的时间会同步变化
+// 日历模式下会通过 remindMinutes 变化触发日历重写，保证 vivo 等国产日历显示对应提前量
 export function setAdvanceMinutes(minutes : number) {
   advanceMinutes.value = minutes
   writeSetting(KEY_ADVANCE, `${minutes}`)
   syncAlarms()
 }
 
-// 闹钟登记方式：改完立即按新方式重排（两种方式用的是不同系统 API，已登记的闹钟必须重建）
+// 闹钟登记方式：改完立即按新方式重排（不同方式用不同系统 API，已登记的旧提醒必须清掉再重建）
 export function setNotifyAlarmMode(mode : AlarmMode) {
   if (alarmMode.value == mode) {
     return
@@ -427,8 +499,16 @@ export function setNotifyAlarmMode(mode : AlarmMode) {
   alarmMode.value = mode
   setAlarmMode(mode)
   if (notifyEnabled.value) {
-    rearmAll()
-    syncAlarms()
+    if (mode == 'calendar') {
+      // 切到日历：清掉所有应用闹钟，改由日历日程承载提醒
+      cancelAllNotify()
+      syncAlarms()
+    } else {
+      // 切回应用闹钟：清掉日历日程，重建应用闹钟
+      clearCalendarEvents()
+      rearmAll()
+      syncAlarms()
+    }
   }
 }
 
@@ -468,7 +548,7 @@ export function addCustomAlarm(delayMs : number, title : string, content : strin
   return canScheduleExactAlarms()
 }
 
-// 撤销一条自定义提醒：先清本地记录，再撤系统闹钟（顺序反了的话，下次同步会把它当成缺失项补登记回来）
+// 撤销一条自定义提醒：先清本地记录，再撤系统闹钟 / 日历日程（顺序反了的话，下次同步会把它当成缺失项补登记回来）
 export function removeCustomAlarm(key : string) {
   const items = customAlarms.value
   const kept : NotifyPendingItem[] = []
@@ -482,7 +562,12 @@ export function removeCustomAlarm(key : string) {
   }
   customAlarms.value = kept
   writeCustomAlarms()
-  cancelNotify(key)
+  if (alarmMode.value == 'calendar') {
+    // 日历模式：交给全量重写把这条日程从系统日历里移除
+    syncAlarms()
+  } else {
+    cancelNotify(key)
+  }
 }
 
 // 通知页靠它区分「升级提醒」和「自定义提醒」，自定义的可以手动取消
@@ -555,6 +640,10 @@ export function flushMissed() : number {
   if (!notifyEnabled.value) {
     return 0
   }
+  // 日历模式无需补弹：提醒由系统日历触发，不依赖本应用进程存活
+  if (alarmMode.value == 'calendar') {
+    return 0
+  }
   try {
     return flushMissedNotifies()
   } catch (e) {
@@ -581,7 +670,8 @@ export function resyncAlarms() {
 // 此时插件内部取 Context 失败会抛异常，不能让补弹把应用启动链路带崩
 initSettings()
 try {
-  if (notifyEnabled.value) {
+  // 日历模式下补弹无意义（提醒由系统日历触发），跳过
+  if (notifyEnabled.value && alarmMode.value != 'calendar') {
     flushMissedNotifies()
   }
 } catch (e) {

@@ -17,6 +17,9 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- 弹出「忽略电池优化」授权框：加入白名单后，多任务上滑清理不会连带清掉闹钟 -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 日历提醒（最小验证）：写入 / 读取系统日历事件 -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
 
     <application>
         <!-- 闹钟触发 / 开机 / 应用更新 的统一入口

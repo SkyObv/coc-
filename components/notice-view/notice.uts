@@ -2,8 +2,8 @@
 // 规则：按触发时间从快到慢排序；已到点的记录由插件侧自动删除，这里也会过滤掉
 
 import { ref } from 'vue'
-import { getPendingNotifies, NotifyPendingItem } from '@/uni_modules/coc-notify'
-import { isCustomAlarmKey } from '@/utils/notify.uts'
+import { getPendingNotifies, getCalendarPending, NotifyPendingItem } from '@/uni_modules/coc-notify'
+import { isCustomAlarmKey, alarmMode } from '@/utils/notify.uts'
 
 // 列表里的一行
 export class NoticeItem {
@@ -72,7 +72,8 @@ export const noticeList = ref<NoticeItem[]>([])
 // 重新拉取：过滤已到点记录，按触发时间升序插入
 export function refreshNotices() {
 	const nowMs = Date.now()
-	const pending = getPendingNotifies()
+	// 日历模式下待提醒数据源是系统日历日程，否则是应用闹钟
+	const pending = alarmMode.value == 'calendar' ? getCalendarPending() : getPendingNotifies()
 	const arr : NoticeItem[] = []
 	for (let i = 0; i < pending.length; i++) {
 		const p = pending[i]
