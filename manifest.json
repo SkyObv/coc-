@@ -45,14 +45,14 @@
 	},
 	"app-android": {
 		"distribute": {
-			"modules": {
-				"uni-push": {}
-			},
+			/* 提醒走本地 AlarmManager，不依赖云端推送，故不声明 uni-push（声明后云打包会要求先在后台开通推送服务） */
+			"modules": {},
+			/* 图标用项目内相对路径，避免云打包在服务端解析绝对路径（含盘符与中文目录名）时找不到文件 */
 			"icons": {
-				"hdpi": "E:/uni_app_project/coc助手/static/lconic/app图标.png",
-				"xhdpi": "E:/uni_app_project/coc助手/static/lconic/app图标.png",
-				"xxhdpi": "E:/uni_app_project/coc助手/static/lconic/app图标.png",
-				"xxxhdpi": "E:/uni_app_project/coc助手/static/lconic/app图标.png"
+				"hdpi": "static/lconic/app图标.png",
+				"xhdpi": "static/lconic/app图标.png",
+				"xxhdpi": "static/lconic/app图标.png",
+				"xxxhdpi": "static/lconic/app图标.png"
 			},
 			"splashScreens": {
 				"default": {}
