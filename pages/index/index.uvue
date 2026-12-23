@@ -1,25 +1,29 @@
 <template>
 	<!--
-		单页面外壳：导航栏 + 底部栏只渲染一次
+		单页面外壳：顶部悬浮村庄按钮 + 底部栏只渲染一次
 		三个 tab 的内容用 v-show 切换，不做页面跳转 → 无转场、无闪屏
 		v-show 让三个组件保持挂载，各自的滚动位置 / 状态会被保留
 	-->
 	<view class="page">
 		<!--
-			顶部导航栏：占据流式高度，右侧箭头负责上报展开 / 收起
+			去掉顶部导航栏后，村庄切换入口做成右上角悬浮胶囊（与右下角「同步数据」按钮呼应）。
+			按钮 fixed 悬浮，不占文档流；下面用 top-high 占位让 tab 内容避开状态栏和按钮。
 		-->
-		<nav-bar :active="currentTab" :expanded="dropdownOpen" @toggle="onDropdownToggle" @close="onCloseDropdown"></nav-bar>
+		<view class="village-btn" :style="{ top: villageBtnTop }" @click="onDropdownToggle">
+			<text class="village-btn-name" lines="1">{{ currentVillageName }}</text>
+			<view class="village-btn-arrow" :class="{ 'village-btn-arrow-open': dropdownOpen }"></view>
+		</view>
+		<!-- 顶部占位：替代原 88px 导航栏，高度 = 状态栏 + 悬浮按钮 + 留白 -->
+		<view class="top-high" :style="{ height: topHigh }"></view>
 
 		<!--
-			下拉面板放在页面层级，而不是塞进导航栏内部：
-			导航栏高度固定 88px，App 端会把超出父容器范围的绝对定位子元素裁掉，面板就看不见了。
-			这里用 fixed 定位紧贴导航栏底部
+			下拉面板放在页面层级，用 fixed 定位，紧贴悬浮按钮下方滑出：
 			显隐拆成「挂载」与「展开」两个状态，才能播动画：
 			  展开 = 先挂载（此时是收起态）→ 下一帧置为展开，过渡才会被触发
 			  收起 = 先置为收起态播动画 → 动画结束后卸载，避免透明面板继续挡住点击
 		-->
 		<view class="dropdown-mask" v-if="dropdownMounted" :class="{ open: dropdownVisible }" @click="onCloseDropdown"></view>
-		<view class="dropdown-panel" v-if="dropdownMounted" :class="{ open: dropdownVisible }">
+		<view class="dropdown-panel" v-if="dropdownMounted" :class="{ open: dropdownVisible }" :style="{ top: panelTop }">
 			<village-picker @select="onSelectVillage"></village-picker>
 		</view>
 
@@ -34,20 +38,51 @@
 </template>
 
 <script setup lang="uts">
-	import { ref } from 'vue'
+	import { ref, computed } from 'vue'
 	import { notifyEnabled, notifyAllowed, askNotifyPermission, resyncAlarms } from '@/utils/notify.uts'
 	import { refreshNotices } from '@/components/notice-view/notice.uts'
+	import { homeList } from '@/components/home-view/homedate.uts'
+	import { effectiveSelectedKey, villageKey } from '@/components/home-view/village-select.uts'
+	import { nameOf } from '@/components/home-view/village-name.uts'
 
 	// 当前选中的 tab：home / notice / settings
 	const currentTab = ref('home')
 	// 底部栏是否显示：滚动时隐藏，静止后显示
 	const tabBarVisible = ref(true)
-	// 顶部下拉面板是否展开：由 nav-bar 上报期望值，这里持有状态（受控）
+	// 顶部下拉面板是否展开：由悬浮按钮上报期望值，这里持有状态（受控）
 	const dropdownOpen = ref(false)
 	// 面板是否已挂载：控制 v-if，卸载后透明面板不会再挡住页面点击
 	const dropdownMounted = ref(false)
 	// 面板是否处于展开态：控制 .open 类，驱动 opacity / transform 过渡
 	const dropdownVisible = ref(false)
+	// 状态栏高度：悬浮按钮要避开它，用系统真实值动态计算（不同设备差异大，默认 44 兜底）
+	const statusBarHeight = ref(44)
+	// 当前选中村庄的显示名：按钮上展示，未导入数据时回退成提示文案
+	const currentVillageName = computed(() : string => {
+		const list = homeList.value
+		if (list.length == 0) {
+			return '选择村庄'
+		}
+		const key = effectiveSelectedKey(list)
+		for (let i = 0; i < list.length; i++) {
+			if (villageKey(list[i]) == key) {
+				return nameOf(list[i])
+			}
+		}
+		return '选择村庄'
+	})
+	// 悬浮按钮顶部偏移：状态栏下方留 8px
+	const villageBtnTop = computed(() : string => {
+		return `${statusBarHeight.value + 8}px`
+	})
+	// 下拉面板顶部偏移：紧贴悬浮按钮底部（按钮高 40，再加 4px 间距）
+	const panelTop = computed(() : string => {
+		return `${statusBarHeight.value + 8 + 40 + 4}px`
+	})
+	// 顶部占位高度：状态栏 + 按钮区域 + 底部留白，替代原导航栏占位
+	const topHigh = computed(() : string => {
+		return `${statusBarHeight.value + 8 + 40 + 8}px`
+	})
 	// 动画时长，需与样式里的 transition-duration 保持一致
 	const DROPDOWN_ANIM_MS : number = 220
 	// 挂载后等一帧再置为展开，让过渡有初始态可对比（间隔太短可能被合并成一帧而不触发动画）
@@ -81,7 +116,7 @@
 		}
 	}
 
-	// 顶部下拉箭头点击：nav-bar 只上报「切换一下」，实际展开状态由这里维护
+	// 悬浮村庄按钮点击：只上报「切换一下」，实际展开状态由这里维护
 	const onDropdownToggle = () => {
 		applyDropdown(!dropdownOpen.value)
 	}
@@ -96,9 +131,10 @@
 		applyDropdown(false)
 	}
 
-	// 底部栏点击：只切换显示的内容组件
+	// 底部栏点击：切换显示的内容组件；切换时顺带收起村庄下拉面板，避免它停留在其它页面上
 	const onTabChange = (key: string) => {
 		currentTab.value = key
+		applyDropdown(false)
 	}
 
 	// 内容区滚动：立即隐藏底部栏；停止滚动一小段时间后再显示
@@ -113,8 +149,16 @@
 		}, 200)
 	}
 
-	// 首屏挂载后补一次通知权限申请：提醒默认开启，但 Android 13+ 没有动态授权就弹不出通知
+	// 首屏挂载：读一次真实状态栏高度（供悬浮按钮 / 顶部占位用），再补通知权限申请
 	onMounted(() => {
+		try {
+			const info = uni.getSystemInfoSync()
+			if (info.statusBarHeight > 0) {
+				statusBarHeight.value = info.statusBarHeight
+			}
+		} catch (e) {
+			console.log('获取状态栏高度失败，沿用默认值 44')
+		}
 		if (notifyEnabled.value && !notifyAllowed()) {
 			askNotifyPermission((granted : boolean) => {
 				console.log(`通知权限申请结果：${granted}`)
@@ -152,10 +196,63 @@
 		background-image: linear-gradient(to bottom right, #EAF1FB, #F3EAFB);
 	}
 
-	.dropdown-mask {
-		/* 遮罩：从导航栏底部铺到屏幕底部，轻微压暗内容，点击空白处收起面板 */
+	.top-high {
+		/* 顶部占位：高度由 JS 动态给出（状态栏 + 悬浮按钮 + 留白），替代原 88px 导航栏 */
+	}
+
+	.village-btn {
+		/* 右上角悬浮村庄切换按钮：深靛紫玻璃胶囊，与右下角「同步数据」按钮呼应 */
 		position: fixed;
-		top: 88px;
+		right: 16px;
+		z-index: 998;
+		height: 40px;
+		padding-left: 14px;
+		padding-right: 12px;
+		flex-direction: row;
+		align-items: center;
+		justify-content: center;
+		background-image: linear-gradient(to bottom right, #4F46E5, #7C3AED);
+		border-radius: 20px;
+		border-width: 1px;
+		border-style: solid;
+		border-color: rgba(255, 255, 255, 0.4);
+		box-shadow: 0 4px 14px rgba(79, 70, 229, 0.4);
+	}
+
+	.village-btn-name {
+		font-size: 13px;
+		color: #FFFFFF;
+		font-weight: 500;
+		/* 名字过长时截断，避免把胶囊撑得太宽 */
+		max-width: 120px;
+		text-overflow: ellipsis;
+	}
+
+	.village-btn-arrow {
+		/* 用「右 + 下」两条边框旋转成箭头：45° 向下，225° 向上 */
+		width: 8px;
+		height: 8px;
+		margin-left: 6px;
+		border-right-width: 2px;
+		border-right-style: solid;
+		border-right-color: #FFFFFF;
+		border-bottom-width: 2px;
+		border-bottom-style: solid;
+		border-bottom-color: #FFFFFF;
+		transform: rotate(45deg);
+		transition-property: transform;
+		transition-duration: 0.22s;
+		transition-timing-function: ease-out;
+	}
+
+	.village-btn-arrow-open {
+		transform: rotate(225deg);
+	}
+
+	.dropdown-mask {
+		/* 遮罩：从屏幕顶部铺到屏幕底部，轻微压暗内容，点击空白处收起面板 */
+		position: fixed;
+		top: 0;
 		left: 0;
 		right: 0;
 		bottom: 0;
@@ -173,9 +270,8 @@
 	}
 
 	.dropdown-panel {
-		/* 面板：固定紧贴导航栏底部，左右撑满，只留下方圆角，高度由内容决定 */
+		/* 面板：fixed 定位紧贴悬浮按钮下方（top 由 JS 动态给出），左右撑满，四角圆角 */
 		position: fixed;
-		top: 88px;
 		left: 0;
 		right: 0;
 		z-index: 995;
@@ -185,8 +281,7 @@
 		padding-right: 16px;
 		flex-direction: column;
 		background-color: #FFFFFF;
-		border-bottom-left-radius: 20px;
-		border-bottom-right-radius: 20px;
+		border-radius: 20px;
 		box-shadow: 0 12px 28px rgba(31, 38, 135, 0.16);
 		/* 收起态：透明 + 上移 10px；展开时淡入并下滑到原位 */
 		opacity: 0;
