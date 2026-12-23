@@ -8,7 +8,10 @@
 		     既能快速验证通知链路是否正常，也能当普通闹钟用 -->
 		<page-container>
 			<view class="custom-head">
-				<text class="custom-title">自定义提醒</text>
+				<view class="custom-head-row">
+					<view class="custom-dot"></view>
+					<text class="custom-title">自定义提醒</text>
+				</view>
 				<text class="custom-desc">和升级提醒走同一套闹钟编排，可用来验证通知是否能准时弹出</text>
 			</view>
 			<view class="chips">
@@ -17,9 +20,21 @@
 					<text class="chip-text" :class="{ 'chip-text-active': customDelay == option.value }">{{ option.label }}</text>
 				</view>
 			</view>
-			<!-- 自定义时间：选「自定义」才出现，直接输入具体时刻，下面实时预览最终提醒时间 -->
-			<input v-if="customDelay == CUSTOM_DELAY" class="custom-input" :value="customTimeText"
-				@input="onCustomTimeInput" placeholder="输入时间，如 18:30 或 12-25 18:30" />
+			<!-- 自定义时间：选「自定义」才出现，日期 + 时间两个滚轮选择器，下面实时预览最终提醒时间 -->
+			<view v-if="customDelay == CUSTOM_DELAY" class="custom-picker-row">
+				<picker class="custom-picker custom-picker-date" mode="date" :value="customDate" @change="onDateChange">
+					<view class="custom-picker-box">
+						<text class="custom-picker-label">日期</text>
+						<text class="custom-picker-value">{{ customDateLabel }}</text>
+					</view>
+				</picker>
+				<picker class="custom-picker" mode="time" :value="customTime" @change="onTimeChange">
+					<view class="custom-picker-box">
+						<text class="custom-picker-label">时间</text>
+						<text class="custom-picker-value">{{ customTime }}</text>
+					</view>
+				</picker>
+			</view>
 			<text v-if="customDelay == CUSTOM_DELAY" class="custom-hint" :class="{ 'custom-hint-bad': customHintBad }">{{ customHint }}</text>
 			<input class="custom-input" :value="customTitle" @input="onTitleInput" placeholder="标题，留空则用「自定义提醒」" />
 			<input class="custom-input" :value="customContent" @input="onContentInput" placeholder="正文，留空则用默认文案" />
@@ -32,14 +47,18 @@
 		<page-container v-if="noticeList.length > 0">
 			<view class="notice-head">
 				<view class="notice-head-left">
-					<image class="notice-head-icon" src="/static/lconic/升级图标.png"></image>
+					<view class="notice-head-icon-wrap">
+						<image class="notice-head-icon" src="/static/lconic/升级图标.png"></image>
+					</view>
 					<text class="notice-head-title">待提醒</text>
+					<!-- 条数徽章：数量一眼可见，与标题区分层次 -->
+					<text class="notice-head-badge">{{ noticeList.length }}</text>
 				</view>
-				<!-- 条数 + 排序说明 -->
-				<text class="notice-head-count">{{ noticeList.length }} 条 · 最近的在最上</text>
+				<text class="notice-head-count">最近的在最上</text>
 			</view>
-			<!-- 一条 = 一个即将触发的系统通知 -->
+			<!-- 一条 = 一个即将触发的系统通知：卡片化 + 左侧时间轴色条 + 右侧剩余时间胶囊，越近越醒目 -->
 			<view class="notice-item" v-for="(item, index) in noticeList" :key="item.key">
+				<view class="notice-item-bar" :class="{ 'notice-bar-urgent': item.level == 'urgent', 'notice-bar-soon': item.level == 'soon', 'notice-bar-later': item.level == 'later' }"></view>
 				<view class="notice-item-main">
 					<view class="notice-item-title-row">
 						<text class="notice-item-title">{{ item.title }}</text>
@@ -49,7 +68,7 @@
 					<text class="notice-item-content">{{ item.content }}</text>
 				</view>
 				<view class="notice-item-side">
-					<text class="notice-item-remain">{{ item.remainText }}</text>
+					<text class="notice-item-remain" :class="{ 'notice-remain-urgent': item.level == 'urgent', 'notice-remain-soon': item.level == 'soon', 'notice-remain-later': item.level == 'later' }">{{ item.remainText }}</text>
 					<text class="notice-item-time">{{ item.timeText }}</text>
 					<text class="notice-item-cancel" v-if="item.isCustom" @click="onCancelCustom(item.key)">取消</text>
 				</view>
@@ -59,6 +78,9 @@
 		<!-- 空状态：区分「通知已关闭」和「暂时没有升级」两种情况 -->
 		<page-container v-else>
 			<view class="notice-empty">
+				<view class="notice-empty-icon">
+					<view class="notice-empty-icon-dot"></view>
+				</view>
 				<text class="notice-empty-title">暂无通知</text>
 				<text class="notice-empty-tip">{{ emptyTip }}</text>
 			</view>
@@ -72,7 +94,7 @@
 <script setup lang="uts">
 	import { computed, watch, ref } from 'vue'
 	import { noticeList, refreshNotices, formatWhen } from '@/components/notice-view/notice.uts'
-	import { notifyEnabled, addCustomAlarm, removeCustomAlarm, parseCustomTrigger, alarmMode } from '@/utils/notify.uts'
+	import { notifyEnabled, addCustomAlarm, removeCustomAlarm, alarmMode } from '@/utils/notify.uts'
 
 	const props = defineProps({
 		// 由父组件控制：滚动时隐藏、静止后显示，与底部导航栏同步
@@ -127,26 +149,63 @@
 	const customDelay = ref(60000)
 	const customTitle = ref('')
 	const customContent = ref('')
-	const customTimeText = ref('')
+	// 自定义时间改用系统滚轮选择器：日期（YYYY-MM-DD）+ 时间（HH:mm）分别保存
+	const customDate = ref('')
+	const customTime = ref('')
 
 	const pad2 = (n : number) : string => {
 		return n < 10 ? `0${n}` : `${n}`
 	}
 
-	// 选「自定义」时预填「当前时间 + 1 小时」，用户只需要改小时 / 分钟，不用从空白开始敲
+	// 纯数字字符串转整数（picker 返回的 value 格式固定，这里本地解析，避免依赖 parseInt 的差异）
+	const toNum = (s : string) : number => {
+		let n = 0
+		for (let i = 0; i < s.length; i++) {
+			n = n * 10 + ((s.charCodeAt(i) ?? 48) - 48)
+		}
+		return n
+	}
+
+	// 把日期 + 时间两个选择器的值合成绝对毫秒；任一部分不完整时返回 -1
+	// 日期分隔符同时容忍 - 和 /：个别平台日期选择器回传的是斜杠格式
+	const customAtMs = () : number => {
+		const dateStr = customDate.value.split('/').join('-')
+		const dp = dateStr.split('-')
+		const tp = customTime.value.split(':')
+		if (dp.length != 3 || tp.length != 2) {
+			return -1
+		}
+		const dt = new Date(toNum(dp[0]), toNum(dp[1]) - 1, toNum(dp[2]), toNum(tp[0]), toNum(tp[1]), 0, 0)
+		return dt.getTime()
+	}
+
+	// 日期选择器的展示文案：YYYY-MM-DD 转成「今天 / 明天 / 12-25」，复用 formatWhen 保证口径一致
+	const customDateLabel = computed(() : string => {
+		const at = customAtMs()
+		if (at < 0) {
+			return customDate.value
+		}
+		const when = formatWhen(at, Date.now())
+		const idx = when.indexOf(' ')
+		return idx > 0 ? when.substring(0, idx) : when
+	})
+
+	// 选「自定义」时预填「当前时间 + 1 小时」，用户只需滚动微调，不用从空白开始选
 	const onPickDelay = (value : number) => {
 		customDelay.value = value
 		if (value != CUSTOM_DELAY) {
 			return
 		}
-		if (customTimeText.value.trim().length > 0) {
+		// 已经选过自定义就保留上次的日期时间，只在首次进入时预填
+		if (customDate.value.length > 0 && customTime.value.length > 0) {
 			return
 		}
 		const at = new Date(Date.now() + 3600000)
-		customTimeText.value = `${pad2(at.getHours())}:${pad2(at.getMinutes())}`
+		customDate.value = `${at.getFullYear()}-${pad2(at.getMonth() + 1)}-${pad2(at.getDate())}`
+		customTime.value = `${pad2(at.getHours())}:${pad2(at.getMinutes())}`
 	}
 
-	// 输入框用受控写法：value 由 ref 驱动，input 事件回写，避免依赖 v-model 的编译差异
+	// 标题 / 正文仍用受控输入框：value 由 ref 驱动，input 事件回写，避免依赖 v-model 的编译差异
 	const onTitleInput = (e : UniInputEvent) => {
 		customTitle.value = e.detail.value
 	}
@@ -155,27 +214,26 @@
 		customContent.value = e.detail.value
 	}
 
-	const onCustomTimeInput = (e : UniInputEvent) => {
-		customTimeText.value = e.detail.value
+	const onDateChange = (e : UniPickerChangeEvent) => {
+		customDate.value = e.detail.value
 	}
 
-	// 输入时就把解析结果翻译成人话：格式对错、会不会顺延到明天，用户一眼能看到
+	const onTimeChange = (e : UniPickerChangeEvent) => {
+		customTime.value = e.detail.value
+	}
+
+	// 选择后实时预览最终提醒时间；已过去的时间标红提示
 	const customHint = computed(() : string => {
-		if (customTimeText.value.trim().length == 0) {
-			return '格式：18:30（今天已过则明天）或 12-25 18:30'
-		}
-		const at = parseCustomTrigger(customTimeText.value, Date.now())
+		const at = customAtMs()
 		if (at < 0) {
-			return '格式不对，示例：18:30 或 12-25 18:30'
+			return '请选择提醒日期和时间'
 		}
 		return `将于 ${formatWhen(at, Date.now())} 提醒`
 	})
 
 	const customHintBad = computed(() : boolean => {
-		if (customTimeText.value.trim().length == 0) {
-			return false
-		}
-		return parseCustomTrigger(customTimeText.value, Date.now()) < 0
+		const at = customAtMs()
+		return at > 0 && at <= Date.now() + 2000
 	})
 
 	// 添加自定义提醒：直接交给 addCustomAlarm，内部走的是和升级提醒同一个 syncAlarms
@@ -190,9 +248,9 @@
 		let delayMs = customDelay.value
 		let tip = ''
 		if (isCustom) {
-			const at = parseCustomTrigger(customTimeText.value, nowMs)
+			const at = customAtMs()
 			if (at < 0) {
-				uni.showToast({ title: '时间格式不对，示例：18:30 或 12-25 18:30', icon: 'none' })
+				uni.showToast({ title: '请先选择提醒时间', icon: 'none' })
 				return
 			}
 			if (at <= nowMs + 2000) {
@@ -217,7 +275,8 @@
 		customContent.value = ''
 		// 自定义时间用掉就清空：下次再选「自定义」会重新按当前时间预填，避免残留一个已过去的时刻
 		if (isCustom) {
-			customTimeText.value = ''
+			customDate.value = ''
+			customTime.value = ''
 		}
 		refreshNotices()
 		if (alarmMode.value == 'calendar') {
@@ -293,7 +352,7 @@
 	}
 
 	.notice-head {
-		/* 卡片标题行：左边图标+标题，右边条数说明 */
+		/* 卡片标题行：左边图标+标题+条数徽章，右边排序说明 */
 		flex-direction: row;
 		align-items: center;
 		justify-content: space-between;
@@ -304,17 +363,41 @@
 		align-items: center;
 	}
 
-	.notice-head-icon {
-		width: 24px;
-		height: 24px;
+	.notice-head-icon-wrap {
+		/* 图标加浅色圆角底，形成带底的徽标块，比裸图标更精致 */
+		width: 30px;
+		height: 30px;
 		margin-right: 8px;
-		border-radius: 6px;
+		border-radius: 9px;
+		background-color: rgba(79, 70, 229, 0.10);
+		align-items: center;
+		justify-content: center;
+	}
+
+	.notice-head-icon {
+		width: 18px;
+		height: 18px;
+		border-radius: 5px;
 	}
 
 	.notice-head-title {
 		font-size: 16px;
-		font-weight: 500;
+		font-weight: 600;
 		color: #1F2329;
+	}
+
+	.notice-head-badge {
+		/* 条数徽章：主题色浅底胶囊，数量一眼可见 */
+		font-size: 11px;
+		font-weight: 600;
+		color: #4F46E5;
+		margin-left: 8px;
+		padding-left: 8px;
+		padding-right: 8px;
+		padding-top: 2px;
+		padding-bottom: 2px;
+		border-radius: 10px;
+		background-color: rgba(79, 70, 229, 0.12);
 	}
 
 	.notice-head-count {
@@ -323,15 +406,44 @@
 	}
 
 	.notice-item {
-		/* 一条通知：左侧标题正文，右侧剩余时间与提醒时刻 */
+		/* 一条通知：卡片化，取代原来的发丝分隔线，视觉更独立、更有层次 */
+		position: relative;
 		flex-direction: row;
 		align-items: center;
 		justify-content: space-between;
 		margin-top: 10px;
-		padding-top: 10px;
-		border-top-width: 1px;
-		border-top-style: solid;
-		border-top-color: #E5E8EF;
+		padding-top: 12px;
+		padding-bottom: 12px;
+		padding-right: 12px;
+		padding-left: 20px;
+		border-radius: 12px;
+		background-color: rgba(255, 255, 255, 0.66);
+		border-width: 1px;
+		border-style: solid;
+		border-color: rgba(31, 35, 41, 0.05);
+		box-shadow: 0 2px 8px rgba(31, 38, 135, 0.06);
+	}
+
+	.notice-item-bar {
+		/* 左侧时间轴色条：颜色按紧急度分档，越近越醒目 */
+		position: absolute;
+		left: 0;
+		top: 14px;
+		bottom: 14px;
+		width: 3px;
+		border-radius: 2px;
+	}
+
+	.notice-bar-urgent {
+		background-color: #F97316;
+	}
+
+	.notice-bar-soon {
+		background-color: #4F46E5;
+	}
+
+	.notice-bar-later {
+		background-color: #94A3B8;
 	}
 
 	.notice-item-main {
@@ -354,16 +466,16 @@
 	}
 
 	.notice-item-tag {
-		/* 自定义来源标记：与升级提醒区分开 */
+		/* 自定义来源标记：用琥珀色与靛紫的升级提醒区分开 */
 		font-size: 10px;
-		color: #4F46E5;
+		color: #D97706;
 		margin-left: 6px;
 		padding-left: 6px;
 		padding-right: 6px;
 		padding-top: 1px;
 		padding-bottom: 1px;
 		border-radius: 6px;
-		background-color: rgba(79, 70, 229, 0.12);
+		background-color: rgba(217, 119, 6, 0.12);
 	}
 
 	.notice-item-content {
@@ -379,9 +491,29 @@
 	}
 
 	.notice-item-remain {
-		font-size: 13px;
-		font-weight: 500;
+		/* 剩余时间胶囊：底色随紧急度分档变化 */
+		font-size: 12px;
+		font-weight: 600;
+		padding-left: 8px;
+		padding-right: 8px;
+		padding-top: 3px;
+		padding-bottom: 3px;
+		border-radius: 8px;
+	}
+
+	.notice-remain-urgent {
+		color: #EA580C;
+		background-color: rgba(249, 115, 22, 0.12);
+	}
+
+	.notice-remain-soon {
 		color: #4F46E5;
+		background-color: rgba(79, 70, 229, 0.12);
+	}
+
+	.notice-remain-later {
+		color: #64748B;
+		background-color: rgba(100, 116, 139, 0.12);
 	}
 
 	.notice-item-time {
@@ -400,6 +532,21 @@
 	.custom-head {
 		/* 自定义提醒标题区：标题在上、说明在下 */
 		flex-direction: column;
+	}
+
+	.custom-head-row {
+		/* 标题与色点同一行，色点作为视觉锚点 */
+		flex-direction: row;
+		align-items: center;
+	}
+
+	.custom-dot {
+		/* 标题前的渐变小圆点，让「自定义提醒」更醒目 */
+		width: 10px;
+		height: 10px;
+		margin-right: 8px;
+		border-radius: 5px;
+		background-image: linear-gradient(to bottom right, #6366F1, #8B5CF6);
 	}
 
 	.custom-title {
@@ -453,6 +600,45 @@
 		font-weight: 500;
 	}
 
+	.custom-picker-row {
+		/* 日期 + 时间两个选择器横向排布，各占一半 */
+		flex-direction: row;
+		margin-top: 10px;
+	}
+
+	.custom-picker {
+		/* 让 picker 撑满可用宽度，两个各占一半 */
+		flex: 1;
+	}
+
+	.custom-picker-date {
+		/* 日期选择器与时间选择器之间留出间距 */
+		margin-right: 10px;
+	}
+
+	.custom-picker-box {
+		/* 选择器的点击区域：浅底圆角，与输入框风格一致 */
+		height: 40px;
+		padding-left: 12px;
+		padding-right: 12px;
+		border-radius: 10px;
+		background-color: rgba(31, 35, 41, 0.05);
+		flex-direction: row;
+		align-items: center;
+		justify-content: space-between;
+	}
+
+	.custom-picker-label {
+		font-size: 12px;
+		color: #8A8F99;
+	}
+
+	.custom-picker-value {
+		font-size: 13px;
+		color: #4F46E5;
+		font-weight: 500;
+	}
+
 	.custom-input {
 		/* 标题 / 正文输入框：浅底圆角，与卡片风格一致 */
 		height: 36px;
@@ -466,7 +652,7 @@
 	}
 
 	.custom-hint {
-		/* 自定义时间的解析预览：正常为灰字，格式不对时变红 */
+		/* 自定义时间的实时预览：正常为灰字，已过去时变红 */
 		font-size: 12px;
 		color: #8A8F99;
 		margin-top: 6px;
@@ -478,13 +664,14 @@
 	}
 
 	.custom-btn {
-		/* 添加按钮：主色胶囊 */
-		height: 38px;
+		/* 添加按钮：渐变实底主按钮，视觉层级比浅底选项更突出 */
+		height: 40px;
 		margin-top: 12px;
-		border-radius: 19px;
-		background-color: rgba(79, 70, 229, 0.14);
+		border-radius: 20px;
+		background-image: linear-gradient(to right, #6366F1, #8B5CF6);
 		align-items: center;
 		justify-content: center;
+		box-shadow: 0 4px 12px rgba(99, 102, 241, 0.28);
 	}
 
 	.custom-btn-off {
@@ -494,16 +681,34 @@
 
 	.custom-btn-text {
 		font-size: 14px;
-		color: #4F46E5;
-		font-weight: 500;
+		color: #FFFFFF;
+		font-weight: 600;
 	}
 
 	.notice-empty {
-		/* 空状态：标题与提示上下居中排列 */
+		/* 空状态：图标 + 标题 + 提示上下居中排列 */
 		flex-direction: column;
 		align-items: center;
 		padding-top: 24px;
 		padding-bottom: 24px;
+	}
+
+	.notice-empty-icon {
+		/* 渐变圆点外圈：浅色圆底托起中心点，让空状态不显单调 */
+		width: 56px;
+		height: 56px;
+		margin-bottom: 14px;
+		border-radius: 28px;
+		background-color: rgba(79, 70, 229, 0.08);
+		align-items: center;
+		justify-content: center;
+	}
+
+	.notice-empty-icon-dot {
+		width: 24px;
+		height: 24px;
+		border-radius: 12px;
+		background-image: linear-gradient(to bottom right, #6366F1, #8B5CF6);
 	}
 
 	.notice-empty-title {

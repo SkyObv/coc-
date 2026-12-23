@@ -2,8 +2,8 @@
 // 规则：按触发时间从快到慢排序；已到点的记录由插件侧自动删除，这里也会过滤掉
 
 import { ref } from 'vue'
-import { getPendingNotifies, getCalendarPending, NotifyPendingItem } from '@/uni_modules/coc-notify'
-import { isCustomAlarmKey, alarmMode } from '@/utils/notify.uts'
+import { getPendingNotifies, canWriteCalendar, NotifyPendingItem } from '@/uni_modules/coc-notify'
+import { isCustomAlarmKey, alarmMode, buildCalendarDesired } from '@/utils/notify.uts'
 
 // 列表里的一行
 export class NoticeItem {
@@ -14,6 +14,7 @@ export class NoticeItem {
 	timeText : string   // 提醒时间文本（今天 18:20 / 明天 09:00 / 12-25 09:00）
 	remainText : string // 距离提醒的剩余时间文本（2天19小时 / 45分 / 即将提醒）
 	isCustom : boolean  // 是否用户手动添加的自定义提醒（这类可以手动取消）
+	level : string      // 紧急度分档：urgent（<1 小时）/ soon（<1 天）/ later（其余），驱动左侧色条与剩余时间配色
 
 	constructor(key : string, title : string, content : string, triggerAtMs : number, nowMs : number) {
 		this.key = key
@@ -23,6 +24,15 @@ export class NoticeItem {
 		this.timeText = formatWhen(triggerAtMs, nowMs)
 		this.remainText = formatRemain(triggerAtMs - nowMs)
 		this.isCustom = isCustomAlarmKey(key)
+		// 越近越醒目：1 小时内橙色、当天内主题靛紫、更远灰蓝，让用户一眼分出轻重缓急
+		const remainMs = triggerAtMs - nowMs
+		if (remainMs < 3600000) {
+			this.level = 'urgent'
+		} else if (remainMs < 86400000) {
+			this.level = 'soon'
+		} else {
+			this.level = 'later'
+		}
 	}
 }
 
@@ -72,8 +82,11 @@ export const noticeList = ref<NoticeItem[]>([])
 // 重新拉取：过滤已到点记录，按触发时间升序插入
 export function refreshNotices() {
 	const nowMs = Date.now()
-	// 日历模式下待提醒数据源是系统日历日程，否则是应用闹钟
-	const pending = alarmMode.value == 'calendar' ? getCalendarPending() : getPendingNotifies()
+	// 日历模式下数据源用本地期望清单：后台写日历是异步的，读系统日历会拿到旧值导致界面滞后，
+	// 改用本地清单即时刷新，改提前量时列表时间立刻变化。未授权时日历为空，返回空保持空状态提示。
+	const pending = alarmMode.value == 'calendar'
+		? (canWriteCalendar() ? buildCalendarDesired(nowMs) : [])
+		: getPendingNotifies()
 	const arr : NoticeItem[] = []
 	for (let i = 0; i < pending.length; i++) {
 		const p = pending[i]
