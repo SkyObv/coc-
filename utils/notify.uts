@@ -32,6 +32,7 @@ import {
   clearCalendarEvents,
   getCalendarPending,
   canWriteCalendar,
+  openCalendar,
   AlarmMode,
   NotifyOptions,
   NotifyPendingItem
@@ -48,8 +49,8 @@ const CUSTOM_PREFIX : string = 'custom|'
 export const notifyEnabled = ref(true)
 // 提前提醒分钟数：0 表示准时提醒（默认）
 export const advanceMinutes = ref(0)
-// 闹钟登记方式：exact 普通精确闹钟（默认，不占状态栏闹钟图标）/ alarmClock 系统级闹钟
-export const alarmMode = ref<AlarmMode>('exact')
+// 闹钟登记方式：calendar 系统日历日程（默认，应用退出后仍可靠）/ exact 普通精确闹钟 / alarmClock 系统级闹钟
+export const alarmMode = ref<AlarmMode>('calendar')
 // 权限状态刷新信号：每次重排递增，设置页监听它重新读取系统权限状态
 export const permRevision = ref(0)
 // 自定义提醒：用户手动添加的提醒项，和升级提醒一样会被翻译进期望清单，走同一个 syncAlarms
@@ -376,6 +377,13 @@ export function previewNotify() : NotifyPendingItem | null {
   return desired[0]
 }
 
+// 通知页在日历模式下的数据源：返回本地期望清单（triggerAtMs=完成时间，提前量由 remindMinutes 承载）。
+// 日历写入已改为后台线程异步执行，通知页不再等后台写完再读系统日历，改用本地清单即时刷新，
+// 这样改提前量时列表时间立刻变化；未授权时日历本就为空，由调用方用 canWriteCalendar 兜底。
+export function buildCalendarDesired(nowMs : number) : NotifyPendingItem[] {
+  return buildDesired(nowMs, true)
+}
+
 function containsKey(list : NotifyPendingItem[], key : string) : boolean {
   for (let i = 0; i < list.length; i++) {
     if (list[i].key == key) {
@@ -594,6 +602,16 @@ export function gotoNotificationSettings() {
 
 export function gotoExactAlarmSettings() {
   openExactAlarmSettings()
+}
+
+// 直达系统日历日程：返回 true 表示已打开日历，false 表示本机没有可用的日历应用
+export function gotoCalendar() : boolean {
+  try {
+    return openCalendar()
+  } catch (e) {
+    console.log(`日历入口不可用（基座需重新编译）：${e}`)
+    return false
+  }
 }
 
 // 是否已被加入电池优化白名单：未加入时，多任务上滑清理会连带清掉系统闹钟

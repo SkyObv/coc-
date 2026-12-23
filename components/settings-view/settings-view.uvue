@@ -9,7 +9,7 @@
 			<view class="row">
 				<view class="row-main">
 					<text class="row-title">升级完成提醒</text>
-					<text class="row-desc">到点弹系统横幅通知（声音 + 震动），应用退出后也能提醒</text>
+					<text class="row-desc">到点由系统日历提醒，应用退出后仍可靠</text>
 				</view>
 				<switch :checked="notifyEnabled" @change="onToggleNotify"></switch>
 			</view>
@@ -29,84 +29,16 @@
 			</view>
 		</page-container>
 
-		<!-- 闹钟方式：普通精确闹钟 / 系统级闹钟 / 系统日历日程，用户可按自己的 ROM 表现选择 -->
-		<page-container>
-			<view class="row-main">
-				<text class="row-title">闹钟方式</text>
-				<text class="row-desc">{{ alarmModeDesc }}</text>
-			</view>
-			<view class="chips">
-				<view class="chip" :class="{ 'chip-active': alarmMode == option.value, 'chip-off': !notifyEnabled }"
-					v-for="(option, index) in alarmModeOptions" :key="index" @click="onPickAlarmMode(option.value)">
-					<text class="chip-text" :class="{ 'chip-text-active': alarmMode == option.value }">{{ option.label }}</text>
-				</view>
-			</view>
-		</page-container>
-
-		<!-- 系统权限：日历模式下仅需日历权限，其余权限（自启动 / 后台保活等）无需开启 -->
+		<!-- 系统权限：日历提醒只需日历权限，其余为链路调试入口 -->
 		<page-container>
 			<view class="row-main">
 				<text class="row-title">系统权限</text>
-				<text class="row-desc">{{ permDesc }}</text>
-			</view>
-			<view class="perm-row" v-if="alarmMode != 'calendar'">
-				<view class="row-main">
-					<text class="perm-name">通知权限</text>
-					<text class="perm-state" :class="{ ok: notifyOk }">{{ notifyOk ? '已开启' : '未开启，通知不会弹出' }}</text>
-				</view>
-				<view class="perm-btn" @click="onOpenNotifySettings">
-					<text class="perm-btn-text">{{ notifyOk ? '查看' : '去开启' }}</text>
-				</view>
-			</view>
-			<view class="perm-row" v-if="alarmMode != 'calendar'">
-				<view class="row-main">
-					<text class="perm-name">精确闹钟</text>
-					<text class="perm-state" :class="{ ok: exactOk }">{{ exactOk ? '已开启' : '未开启，提醒可能延迟' }}</text>
-				</view>
-				<view class="perm-btn" @click="onOpenExactSettings">
-					<text class="perm-btn-text">{{ exactOk ? '查看' : '去开启' }}</text>
-				</view>
-			</view>
-			<view class="perm-row" v-if="alarmMode != 'calendar'">
-				<view class="row-main">
-					<text class="perm-name">后台运行保护</text>
-					<text class="perm-state" :class="{ ok: batteryOk }">{{ batteryOk ? '已加入电池优化白名单' : '未加入，上滑清理应用后提醒会失效' }}</text>
-				</view>
-				<view class="perm-btn" @click="onBatteryWhitelist">
-					<text class="perm-btn-text">{{ batteryOk ? '查看' : '去设置' }}</text>
-				</view>
-			</view>
-			<view class="perm-row" v-if="alarmMode != 'calendar'">
-				<view class="row-main">
-					<text class="perm-name">自启动</text>
-					<text class="perm-state">需在系统设置中手动开启，否则清理应用后闹钟会被撤销</text>
-				</view>
-				<view class="perm-btn" @click="onAutoStart">
-					<text class="perm-btn-text">去开启</text>
-				</view>
-			</view>
-			<view class="perm-row" v-if="alarmMode != 'calendar'">
-				<view class="row-main">
-					<text class="perm-name">后台高耗电</text>
-					<text class="perm-state">未允许时应用退到后台约 8 秒就会被系统冻结，到点提醒会卡在系统队列里不弹</text>
-				</view>
-				<view class="perm-btn" @click="onHighPower">
-					<text class="perm-btn-text">去设置</text>
-				</view>
-			</view>
-			<view class="perm-row" v-if="alarmMode != 'calendar'">
-				<view class="row-main">
-					<text class="perm-name">后台冻结</text>
-					<text class="perm-state">最关键的一条。入口名称随系统版本变化：i管家 → 应用管理 → 后台冻结 / 应用冻结 / 深度睡眠；找不到就用最近任务下拉锁定本应用</text>
-				</view>
-				<view class="perm-btn" @click="onVendorManager">
-					<text class="perm-btn-text">去管家</text>
-				</view>
+				<text class="row-desc">日历提醒由系统日历触发，仅需日历权限；其余为调试入口</text>
 			</view>
 			<view class="perm-row">
 				<view class="row-main">
 					<text class="perm-name">重新编排</text>
-					<text class="perm-state">按当前升级数据重新登记系统闹钟</text>
+					<text class="perm-state">按当前升级数据重新同步提醒</text>
 				</view>
 				<view class="perm-btn" @click="onResync">
 					<text class="perm-btn-text">重排</text>
@@ -115,7 +47,7 @@
 			<view class="perm-row">
 				<view class="row-main">
 					<text class="perm-name">测试提醒</text>
-					<text class="perm-state">5 秒后弹一条测试通知，与升级提醒共用同一套编排，可先退回桌面验证</text>
+					<text class="perm-state">验证提醒链路：日历模式写一条测试日程，普通模式弹一条测试通知</text>
 				</view>
 				<view class="perm-btn" @click="onTest">
 					<text class="perm-btn-text">测试</text>
@@ -128,6 +60,15 @@
 				</view>
 				<view class="perm-btn" @click="onCalendarPermission">
 					<text class="perm-btn-text">申请</text>
+				</view>
+			</view>
+			<view class="perm-row">
+				<view class="row-main">
+					<text class="perm-name">直达日历日程</text>
+					<text class="perm-state">打开系统日历，直接查看已写入的提醒日程</text>
+				</view>
+				<view class="perm-btn" @click="onOpenCalendar">
+					<text class="perm-btn-text">打开</text>
 				</view>
 			</view>
 			<view class="perm-row">
@@ -150,13 +91,94 @@
 			</view>
 		</page-container>
 
+		<!-- 开发者选项：废弃的普通精确闹钟 / 系统级闹钟，仅作兼容保留 -->
+		<page-container>
+			<view class="row" @click="toggleDev">
+				<view class="row-main">
+					<text class="row-title">开发者选项</text>
+					<text class="row-desc">已废弃的闹钟方式，可能延时、丢失或不通知</text>
+				</view>
+				<text class="dev-arrow">{{ devOpen ? '收起' : '展开' }}</text>
+			</view>
+
+			<view v-if="devOpen">
+				<view class="dev-warn">
+					<text class="dev-warn-text">普通精确闹钟 / 系统级闹钟依赖通知、精确闹钟与后台存活，可能延时、丢失或不通知，已废弃，仅作兼容保留。默认的「系统日历日程」不受影响。</text>
+				</view>
+
+				<view class="chips">
+					<view class="chip" :class="{ 'chip-active': alarmMode == option.value, 'chip-off': !notifyEnabled }"
+						v-for="(option, index) in devAlarmModeOptions" :key="index" @click="onPickAlarmMode(option.value)">
+						<text class="chip-text" :class="{ 'chip-text-active': alarmMode == option.value }">{{ option.label }}</text>
+					</view>
+				</view>
+
+				<view v-if="alarmMode != 'calendar'">
+					<view class="perm-row">
+						<view class="row-main">
+							<text class="perm-name">通知权限</text>
+							<text class="perm-state" :class="{ ok: notifyOk }">{{ notifyOk ? '已开启' : '未开启，通知不会弹出' }}</text>
+						</view>
+						<view class="perm-btn" @click="onOpenNotifySettings">
+							<text class="perm-btn-text">{{ notifyOk ? '查看' : '去开启' }}</text>
+						</view>
+					</view>
+					<view class="perm-row">
+						<view class="row-main">
+							<text class="perm-name">精确闹钟</text>
+							<text class="perm-state" :class="{ ok: exactOk }">{{ exactOk ? '已开启' : '未开启，提醒可能延迟' }}</text>
+						</view>
+						<view class="perm-btn" @click="onOpenExactSettings">
+							<text class="perm-btn-text">{{ exactOk ? '查看' : '去开启' }}</text>
+						</view>
+					</view>
+					<view class="perm-row">
+						<view class="row-main">
+							<text class="perm-name">后台运行保护</text>
+							<text class="perm-state" :class="{ ok: batteryOk }">{{ batteryOk ? '已加入电池优化白名单' : '未加入，上滑清理应用后提醒会失效' }}</text>
+						</view>
+						<view class="perm-btn" @click="onBatteryWhitelist">
+							<text class="perm-btn-text">{{ batteryOk ? '查看' : '去设置' }}</text>
+						</view>
+					</view>
+					<view class="perm-row">
+						<view class="row-main">
+							<text class="perm-name">自启动</text>
+							<text class="perm-state">需在系统设置中手动开启，否则清理应用后闹钟会被撤销</text>
+						</view>
+						<view class="perm-btn" @click="onAutoStart">
+							<text class="perm-btn-text">去开启</text>
+						</view>
+					</view>
+					<view class="perm-row">
+						<view class="row-main">
+							<text class="perm-name">后台高耗电</text>
+							<text class="perm-state">未允许时应用退到后台约 8 秒就会被系统冻结，到点提醒会卡在系统队列里不弹</text>
+						</view>
+						<view class="perm-btn" @click="onHighPower">
+							<text class="perm-btn-text">去设置</text>
+						</view>
+					</view>
+					<view class="perm-row">
+						<view class="row-main">
+							<text class="perm-name">后台冻结</text>
+							<text class="perm-state">最关键的一条。入口名称随系统版本变化：i管家 → 应用管理 → 后台冻结 / 应用冻结 / 深度睡眠；找不到就用最近任务下拉锁定本应用</text>
+						</view>
+						<view class="perm-btn" @click="onVendorManager">
+							<text class="perm-btn-text">去管家</text>
+						</view>
+					</view>
+				</view>
+			</view>
+		</page-container>
+
 		<!-- 底部占位，避免内容被悬浮的胶囊导航栏遮挡 -->
 		<view class="tab-safe"></view>
 	</scroll-view>
 </template>
 
 <script setup lang="uts">
-	import { ref, computed, watch } from 'vue'
+	import { ref, watch } from 'vue'
 	import {
 		notifyEnabled,
 		advanceMinutes,
@@ -167,6 +189,7 @@
 		askNotifyPermission,
 		gotoNotificationSettings,
 		gotoExactAlarmSettings,
+		gotoCalendar,
 		batteryWhitelisted,
 		askBatteryWhitelist,
 		gotoAutoStartSettings,
@@ -180,7 +203,7 @@
 		addCustomAlarm
 	} from '@/utils/notify.uts'
 	import { refreshNotices } from '@/components/notice-view/notice.uts'
-	import { AlarmMode, requestCalendarPermission, testCalendarEvent, testCalendarClear } from '@/uni_modules/coc-notify'
+	import { AlarmMode, canWriteCalendar, requestCalendarPermission, testCalendarEvent, testCalendarClear } from '@/uni_modules/coc-notify'
 
 	// 提前提醒选项：0 表示准时
 	class AdvanceOption {
@@ -202,7 +225,7 @@
 		new AdvanceOption('提前 1 小时', 60)
 	]
 
-	// 闹钟方式选项：默认普通精确闹钟，不占用状态栏闹钟图标
+	// 开发者选项里的闹钟方式：前两个已废弃，日历为默认可随时切回
 	class AlarmModeOption {
 		label : string
 		value : AlarmMode
@@ -213,29 +236,17 @@
 		}
 	}
 
-	const alarmModeOptions : AlarmModeOption[] = [
-		new AlarmModeOption('普通精确闹钟', 'exact'),
-		new AlarmModeOption('系统级闹钟', 'alarmClock'),
-		new AlarmModeOption('系统日历日程', 'calendar')
+	const devAlarmModeOptions : AlarmModeOption[] = [
+		new AlarmModeOption('普通精确闹钟（已废弃）', 'exact'),
+		new AlarmModeOption('系统级闹钟（已废弃）', 'alarmClock'),
+		new AlarmModeOption('系统日历日程（默认）', 'calendar')
 	]
 
-	// 当前方式的说明文案：直接告诉用户三种方式的取舍，避免来回切换试错
-	const alarmModeDesc = computed(() : string => {
-		if (alarmMode.value == 'alarmClock') {
-			return '系统级闹钟，清理应用后更不容易被撤销'
-		}
-		if (alarmMode.value == 'calendar') {
-			return '日程由系统日历通知，应用退出后仍可靠；提前量跟随上方「提前提醒」设置'
-		}
-		return '普通精确闹钟，清理应用后可能失效'
-	})
-
-	// 系统权限区块的说明：日历模式下只依赖日历权限，其余权限（自启动 / 后台保活等）都无需开启
-	const permDesc = computed(() : string => {
-		return alarmMode.value == 'calendar'
-			? '日历模式由系统日历提醒，仅需日历权限，其余权限无需开启'
-			: '权限缺失时提醒会失效，建议都保持已开启'
-	})
+	// 开发者选项展开状态
+	const devOpen = ref(false)
+	const toggleDev = () => {
+		devOpen.value = !devOpen.value
+	}
 
 	const props = defineProps({
 		// 由父组件控制：滚动时隐藏、静止后显示，与底部导航栏同步
@@ -255,13 +266,14 @@
 	const notifyOk = ref(false)
 	const exactOk = ref(false)
 	const batteryOk = ref(false)
-	// 日历权限状态（最小验证）：由申请回调更新，不参与 refreshPerm
+	// 日历权限状态：随 refreshPerm 一起刷新，进入设置页即读取最新授权状态
 	const calendarOk = ref(false)
 
 	const refreshPerm = () => {
 		notifyOk.value = notifyAllowed()
 		exactOk.value = exactAlarmAllowed()
 		batteryOk.value = batteryWhitelisted()
+		calendarOk.value = canWriteCalendar()
 	}
 
 	// 开关：关闭立即撤销全部闹钟；开启时同步登记并按需申请通知权限
@@ -281,6 +293,9 @@
 		}
 	}
 
+	// 提前量同步的短暂 loading 序号：快速连点时只保留最后一次的隐藏定时，避免 loading 提前消失
+	let syncLoadingSeq = 0
+
 	// 选择提前量：关闭状态下不可选，避免误解为已生效
 	const onPickAdvance = (value : number) => {
 		if (!notifyEnabled.value) {
@@ -292,6 +307,14 @@
 		}
 		setAdvanceMinutes(value)
 		refreshNotices()
+		// 写日历已挪到后台线程，主线程立即返回；弹一个短暂 loading 给「已响应」的反馈，避免误以为没反应而重复点击
+		const seq = ++syncLoadingSeq
+		uni.showLoading({ title: '同步中', mask: false })
+		setTimeout(() => {
+			if (seq == syncLoadingSeq) {
+				uni.hideLoading()
+			}
+		}, 400)
 	}
 
 	const onOpenNotifySettings = () => {
@@ -419,6 +442,14 @@
 		})
 	}
 
+	// 直达系统日历日程：让用户直接核对本应用写入的提醒，没有日历应用时给出提示
+	const onOpenCalendar = () => {
+		const opened = gotoCalendar()
+		if (!opened) {
+			uni.showToast({ title: '未找到可用的日历应用', icon: 'none' })
+		}
+	}
+
 	// 日历提醒最小验证：写入 5 分钟后的系统日历事件，返回的说明用弹窗展示
 	const onCalendarTest = () => {
 		const msg = testCalendarEvent(5)
@@ -494,6 +525,26 @@
 		font-size: 12px;
 		color: #8A8F99;
 		margin-top: 6px;
+		line-height: 18px;
+	}
+
+	.dev-arrow {
+		/* 开发者选项展开 / 收起指示 */
+		font-size: 12px;
+		color: #8A8F99;
+	}
+
+	.dev-warn {
+		/* 废弃闹钟方式警告条 */
+		margin-top: 12px;
+		padding: 10px 12px;
+		border-radius: 8px;
+		background-color: rgba(221, 82, 77, 0.08);
+	}
+
+	.dev-warn-text {
+		font-size: 12px;
+		color: #DD524D;
 		line-height: 18px;
 	}
 

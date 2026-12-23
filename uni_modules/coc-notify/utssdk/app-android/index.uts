@@ -20,6 +20,8 @@ import ContentProviderOperation from 'android.content.ContentProviderOperation';
 import ContentUris from 'android.content.ContentUris';
 import PackageManager from 'android.content.pm.PackageManager';
 import TimeZone from 'java.util.TimeZone';
+import Thread from 'java.lang.Thread';
+import ReentrantLock from 'java.util.concurrent.locks.ReentrantLock';
 import {
   NotifyOptions,
   NotifyPendingItem,
@@ -44,6 +46,7 @@ import {
   GetAlarmMode,
   RequestCalendarPermission,
   CanWriteCalendar,
+  OpenCalendar,
   SyncCalendarEvents,
   ClearCalendarEvents,
   GetCalendarPending,
@@ -225,16 +228,17 @@ function writePending(context : Context, options : NotifyOptions) {
   editor.apply()
 }
 
-// 闹钟登记方式：默认普通精确闹钟（不占用状态栏闹钟图标）
+// 闹钟登记方式：默认系统日历日程（应用退出后仍可靠，不依赖后台存活）
 function readAlarmMode(context : Context) : string {
   const v = context.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE).getString(KEY_ALARM_MODE, '') ?? ''
   if (v == MODE_ALARM_CLOCK) {
     return MODE_ALARM_CLOCK
   }
-  if (v == MODE_CALENDAR) {
-    return MODE_CALENDAR
+  if (v == MODE_EXACT) {
+    return MODE_EXACT
   }
-  return MODE_EXACT
+  // 未设置过（空值）或 calendar 及任何未知值，都归到日历日程——日历是默认提醒方式
+  return MODE_CALENDAR
 }
 
 function keyToRequestCode(key : string) : number {
@@ -617,10 +621,10 @@ export const getAlarmMode : GetAlarmMode = function () : AlarmMode {
   if (m == MODE_ALARM_CLOCK) {
     return 'alarmClock'
   }
-  if (m == MODE_CALENDAR) {
-    return 'calendar'
+  if (m == MODE_EXACT) {
+    return 'exact'
   }
-  return 'exact'
+  return 'calendar'
 }
 
 export const openAutoStartSettings : OpenAutoStartSettings = function () : boolean {
@@ -741,6 +745,23 @@ export const requestCalendarPermission : RequestCalendarPermission = function (c
   })
 }
 
+export const openCalendar : OpenCalendar = function () : boolean {
+  const context = UTSAndroid.getAppContext()!
+  // 用系统标准「日历」分类打开日历应用：ACTION_MAIN + CATEGORY_APP_CALENDAR。
+  // 不能再用 ACTION_VIEW + CalendarContract.CONTENT_URI 那种 content 地址去跳——日历 provider
+  // 不声明处理这个地址的 VIEW 入口，系统会把它丢给浏览器 / 壁纸之类声明了宽泛 intent-filter 的应用。
+  try {
+    const intent = new Intent(Intent.ACTION_MAIN)
+    intent.addCategory(Intent.CATEGORY_APP_CALENDAR)
+    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    context.startActivity(intent)
+    return true
+  } catch (e : Exception) {
+    e.printStackTrace()
+    return false
+  }
+}
+
 // 取第一个「可见且可写」的日历。CALENDAR_ACCESS_LEVEL >= 500 表示拥有者/可写权限
 function queryFirstWritableCalendarId(context : Context) : Long {
   const resolver = context.getContentResolver()!
@@ -797,25 +818,30 @@ export const clearCalendarEvents : ClearCalendarEvents = function () : number {
   return clearAppCalendarEvents(context)
 }
 
-// 全量重写本应用的日程：先按标记清空旧的，再按新清单逐条写入，返回写入条数。
-// 变化检测与节流交给调用方（业务层），这里不做，避免重复实现两套判定
-export const syncCalendarEvents : SyncCalendarEvents = function (items : Array<NotifyPendingItem>) : number {
-  const context = UTSAndroid.getAppContext()!
-  if (!hasCalendarPermission(context)) {
-    return 0
-  }
-  const calId = queryFirstWritableCalendarId(context)
-  if (calId == (0).toLong()) {
-    return 0
-  }
-  clearAppCalendarEvents(context)
-  const resolver = context.getContentResolver()!
-  const pkg = context.getPackageName()
-  const tz = TimeZone.getDefault().getID()
-  let written = 0
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i]
-    try {
+// 全量重写本应用的日程：先按标记清空旧的，再按新清单一次性批量写入，返回写入条数。
+// 逐条 insert 会产生 2N 次跨进程 IPC；改为单个 applyBatch 事务，事件与提醒在同一次调用内完成。
+// 该函数在后台线程执行，避免阻塞主线程（点击提前量时 UI 卡顿）。
+// 后台写用锁串行化：快速连续点提前量会提交多个后台写，若并发执行可能出现旧值后完成覆盖新值。
+const calendarSyncLock = new ReentrantLock()
+
+function doSyncCalendarEvents(items : Array<NotifyPendingItem>) : number {
+  calendarSyncLock.lock()
+  try {
+    const context = UTSAndroid.getAppContext()!
+    if (!hasCalendarPermission(context)) {
+      return 0
+    }
+    const calId = queryFirstWritableCalendarId(context)
+    if (calId == (0).toLong()) {
+      return 0
+    }
+    clearAppCalendarEvents(context)
+    const resolver = context.getContentResolver()!
+    const pkg = context.getPackageName()
+    const tz = TimeZone.getDefault().getID()
+    const ops = new ArrayList<ContentProviderOperation>()
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i]
       const values = new ContentValues()
       values.put(CalendarContract.Events.CALENDAR_ID, calId)
       values.put(CalendarContract.Events.TITLE, item.title)
@@ -826,32 +852,54 @@ export const syncCalendarEvents : SyncCalendarEvents = function (items : Array<N
       values.put(CalendarContract.Events.HAS_ALARM, (1).toInt())
       values.put(CalendarContract.Events.CUSTOM_APP_PACKAGE, pkg)
       values.put(CalendarContract.Events.CUSTOM_APP_URI, `${CAL_URI_PREFIX}${item.key}`)
-
-      const eventUri = resolver.insert(CalendarContract.Events.CONTENT_URI, values)
-      if (eventUri == null) {
-        continue
-      }
-      const eventId = ContentUris.parseId(eventUri)
+      ops.add(ContentProviderOperation.newInsert(CalendarContract.Events.CONTENT_URI).withValues(values).build())
 
       // 通知式提醒：提前量取业务层传入的 remindMinutes（不传默认 0 准时），METHOD_ALERT
+      // EVENT_ID 用 back-reference 指向本批第 i*2 个操作（即上一条事件插入）返回的 _id，
+      // 无需先拿事件 id 再逐条插入，一次事务里成对完成事件与提醒
       const remindMinutes : number = item.remindMinutes ?? 0
       const remValues = new ContentValues()
-      remValues.put(CalendarContract.Reminders.EVENT_ID, eventId)
       remValues.put(CalendarContract.Reminders.MINUTES, remindMinutes.toInt())
       remValues.put(CalendarContract.Reminders.METHOD, CalendarContract.Reminders.METHOD_ALERT)
-      resolver.insert(CalendarContract.Reminders.CONTENT_URI, remValues)
-      written++
-    } catch (e : Exception) {
-      Log.d(TAG, `calendar sync item failed: ${e.message}`)
+      ops.add(ContentProviderOperation.newInsert(CalendarContract.Reminders.CONTENT_URI)
+        .withValues(remValues)
+        .withValueBackReference(CalendarContract.Reminders.EVENT_ID, (i * 2).toInt())
+        .build())
     }
+    try {
+      resolver.applyBatch(CalendarContract.AUTHORITY, ops)
+      return items.length
+    } catch (e : Exception) {
+      Log.d(TAG, `calendar sync batch failed: ${e.message}`)
+      return 0
+    }
+  } finally {
+    calendarSyncLock.unlock()
   }
-  return written
+}
+
+// 全量重写本应用的日程（正式接口）：把日历 I/O 整体挪到后台线程，主线程立即返回。
+// 变化检测与节流仍交给调用方（业务层），这里只负责「后台静默写日历」。
+// 返回值只表示「已提交」的条数，实际写入在后台完成；业务层不使用该返回值。
+export const syncCalendarEvents : SyncCalendarEvents = function (items : Array<NotifyPendingItem>) : number {
+  try {
+    const thread = new Thread(() => {
+      doSyncCalendarEvents(items)
+    })
+    thread.start()
+  } catch (e : Exception) {
+    Log.d(TAG, `calendar sync thread start failed: ${e.message}`)
+    // 起线程失败时退回同步写入，保证日程不丢
+    return doSyncCalendarEvents(items)
+  }
+  return items.length
 }
 
 // 读取本应用写入的全部日程（正式接口），从 CUSTOM_APP_URI 还原 key，按写入顺序返回
 export const getCalendarPending : GetCalendarPending = function () : Array<NotifyPendingItem> {
   const context = UTSAndroid.getAppContext()!
   const out : Array<NotifyPendingItem> = []
+  const eventIds : Array<Long> = []
   const resolver = context.getContentResolver()!
   const pkg = context.getPackageName()
   const where = `${CalendarContract.Events.CUSTOM_APP_PACKAGE}='${pkg}'`
@@ -868,34 +916,44 @@ export const getCalendarPending : GetCalendarPending = function () : Array<Notif
         if (!uri.startsWith(CAL_URI_PREFIX)) {
           continue
         }
-        // 读回该日程的提醒提前量：业务层据此判断「提前量变化」是否需要重写日历
-        let remindMinutes : number = 0
-        try {
-          const remCursor = resolver.query(CalendarContract.Reminders.CONTENT_URI, null,
-            `${CalendarContract.Reminders.EVENT_ID}=${eventId}`, null, null)
-          if (remCursor != null) {
-            if (remCursor.moveToFirst()) {
-              remindMinutes = remCursor.getInt(remCursor.getColumnIndex(CalendarContract.Reminders.MINUTES))
-            }
-            remCursor.close()
-          }
-        } catch (e : Exception) {
-          Log.d(TAG, `calendar reminder query failed: ${e.message}`)
-        }
         const item : NotifyPendingItem = {
           key: uri.substring(CAL_URI_PREFIX.length),
           triggerAtMs: startMs.toDouble(),
           title: title,
           content: content,
-          remindMinutes: remindMinutes
+          remindMinutes: 0
         }
         out.push(item)
+        eventIds.push(eventId)
       }
       cursor.close()
     }
   } catch (e : Exception) {
     Log.d(TAG, `calendar pending query failed: ${e.message}`)
   }
+
+  // 一次性读回全部提醒并按 eventId 回填提前量，避免每条日程各查一次（N+1 次 IPC 收敛为 2 次）
+  if (eventIds.length > 0) {
+    try {
+      const remCursor = resolver.query(CalendarContract.Reminders.CONTENT_URI, null, null, null, null)
+      if (remCursor != null) {
+        while (remCursor.moveToNext()) {
+          const remEventId = remCursor.getLong(remCursor.getColumnIndex(CalendarContract.Reminders.EVENT_ID))
+          const minutes = remCursor.getInt(remCursor.getColumnIndex(CalendarContract.Reminders.MINUTES))
+          for (let i = 0; i < eventIds.length; i++) {
+            if (eventIds[i] == remEventId) {
+              out[i].remindMinutes = minutes
+              break
+            }
+          }
+        }
+        remCursor.close()
+      }
+    } catch (e : Exception) {
+      Log.d(TAG, `calendar reminder query failed: ${e.message}`)
+    }
+  }
+
   return out
 }
 

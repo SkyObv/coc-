@@ -123,6 +123,12 @@ export type CanWriteCalendar = () => boolean
 export type RequestCalendarPermission = (callback : (granted : boolean) => void) => void
 
 /**
+ * 打开系统日历日程视图，直达日程列表（方便用户核对本应用写入的提醒）。
+ * 返回 true 表示已打开日历；false 表示本机没有可用的日历应用，需提示用户。
+ */
+export type OpenCalendar = () => boolean
+
+/**
  * 全量重写本应用的日程：先按 CUSTOM_APP_PACKAGE 标记删除旧的全部，再写入新清单。
  * 只负责写入，不做变化检测；调用方需在「期望清单真正变化」时才调用，避免每分钟全量重写。
  * 返回实际写入的条数。
