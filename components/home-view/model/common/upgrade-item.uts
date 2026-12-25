@@ -279,6 +279,27 @@ export function countUnfinished(list : UpgradeItem[]) : number {
 	return n
 }
 
+// 列表按完成时间升序重排：最快结束的排最上面，用户一眼看到下一个要到点的项目
+// 判据用 effectiveFinishTs（已含帮手 / 魔法物品 / 钟楼加速的最终完成时间），
+// 不能用 finishTs：带加速的项目按原始时间排序会失准
+// 已完成的项目沉到最后（按完成时间先后排列），避免过期项挡在列表顶部
+// 同时间完成时按名称排序，保证每次刷新顺序稳定、不会来回跳动
+export function sortByFinishTime(list : UpgradeItem[]) {
+	list.sort((a : UpgradeItem, b : UpgradeItem) : number => {
+		// 未完成的整体排在已完成的前面
+		if (a.finished != b.finished) {
+			return a.finished ? 1 : -1
+		}
+		if (a.effectiveFinishTs != b.effectiveFinishTs) {
+			return a.effectiveFinishTs < b.effectiveFinishTs ? -1 : 1
+		}
+		if (a.name == b.name) {
+			return 0
+		}
+		return a.name < b.name ? -1 : 1
+	})
+}
+
 // 给升级项挂上帮手加速信息：只有带 helper_recurrent / helper_timer 标记的记录才受帮手加速
 // helperLevel 为帮手等级（0 表示没有该帮手，直接跳过）
 // helperWorkdayRemain 为本轮工作日剩余秒数（helpers 表的 helper_cooldown，0 表示当前没有工作日）

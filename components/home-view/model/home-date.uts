@@ -11,6 +11,7 @@ import { applyMagicBoostsTo } from './main/magic-boost.uts'
 import { BoostInfo, emptyBoostInfo } from './common/boost-engine.uts'
 import { DATA_HELPER_BUILDER, DATA_HELPER_LAB } from './main/constants.uts'
 import { asArray, formatTime } from './common/format.uts'
+import { sortByFinishTime } from './common/upgrade-item.uts'
 import { NightHome, buildNightHome } from './night/night-home.uts'
 
 export class HomeDate {
@@ -104,5 +105,12 @@ export function buildHomeDate(obj : any, nowTs : number) : HomeDate {
 	home.builderBoost = boosts.builder
 	home.labBoost = boosts.lab
 	home.petBoost = boosts.pet
+	// 所有加速（帮手 / 魔法物品 / 钟楼）都已套完，此时排序才能拿到最终完成时间：
+	// 主世界三个分类 + 夜世界两个分类，各自按「最快完成」排在最上面
+	sortByFinishTime(home.builder.list)
+	sortByFinishTime(home.lab.list)
+	sortByFinishTime(home.pet.list)
+	sortByFinishTime(home.night.builder.list)
+	sortByFinishTime(home.night.lab.list)
 	return home
 }
