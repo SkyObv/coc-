@@ -151,3 +151,10 @@ export type TestCalendarEvent = (minutesFromNow : number) => string
 
 /** 最小验证临时入口：按 CUSTOM_APP_PACKAGE 标记删除本应用写入的全部日历事件，返回删除条数 */
 export type TestCalendarClear = () => number
+
+/**
+ * 用系统浏览器打开网址（检查更新的安装包下载链接）
+ * uni.openSchema 对 http(s) 链路的支持不稳定，这里直接走 Intent.ACTION_VIEW 调起默认浏览器
+ * 返回 true 表示已成功调起浏览器；false 表示本机没有可处理该链接的应用（如无浏览器）
+ */
+export type OpenExternalUrl = (url : string) => boolean

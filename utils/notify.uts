@@ -33,6 +33,7 @@ import {
   getCalendarPending,
   canWriteCalendar,
   openCalendar,
+  openExternalUrl,
   AlarmMode,
   NotifyOptions,
   NotifyPendingItem
@@ -610,6 +611,17 @@ export function gotoCalendar() : boolean {
     return openCalendar()
   } catch (e) {
     console.log(`日历入口不可用（基座需重新编译）：${e}`)
+    return false
+  }
+}
+
+// 用系统浏览器打开网址（下载安装包）：返回 true 表示已调起浏览器
+// uni.openSchema 对 http(s) 支持不稳定（实测打不开），统一走原生 ACTION_VIEW
+export function openInBrowser(url : string) : boolean {
+  try {
+    return openExternalUrl(url)
+  } catch (e) {
+    console.log(`浏览器入口不可用（基座需重新编译）：${e}`)
     return false
   }
 }
