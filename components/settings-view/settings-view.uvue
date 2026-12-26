@@ -517,8 +517,8 @@
 		return 0
 	}
 
-	// 取当前应用版本号：直接读本地常量，与 manifest 的 versionName 保持同步
-	// 不用运行时 getAppBaseInfo：真机基座调试时它拿到的是基座版本号，会把比较基准带偏
+	// 取比较基准版本号：以常量 APP_VERSION_NAME 为准
+	// 不用运行时 getAppBaseInfo：基座调试时拿到的是基座版本号，会把基准带偏
 	const currentVersion = () : string => {
 		return normalizeTag(APP_VERSION_NAME)
 	}
